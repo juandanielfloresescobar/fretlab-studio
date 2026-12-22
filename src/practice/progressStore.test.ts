@@ -8,9 +8,19 @@ import {
   physicalFretRatio,
   shouldDefaultFullGuitar,
 } from '../audio/musicTheory';
-import { addPracticeSeconds, formatSessionTime, type PracticeProgressState } from './progressStore';
+import {
+  getChordChangeLevelLabel,
+  ONE_MINUTE_PAIRS,
+  STRUMMING_PATTERNS,
+} from './chordTrainersData';
+import {
+  addPracticeSeconds,
+  formatSessionTime,
+  recordChordChangeBest,
+  type PracticeProgressState,
+} from './progressStore';
 
-describe('Daily Session Timer, Chord/Scale Guide & 22-Fret Real Guitar Geometry', () => {
+describe('Daily Session Timer, Chord/Scale Guide, 22-Fret Geometry & Trainers', () => {
   it('formats session timer cleanly as MM:SS', () => {
     expect(formatSessionTime(0)).toBe('00:00');
     expect(formatSessionTime(65)).toBe('01:05');
@@ -22,6 +32,7 @@ describe('Daily Session Timer, Chord/Scale Guide & 22-Fret Real Guitar Geometry'
     const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     const base: PracticeProgressState = {
       byExercise: {},
+      bestChangesByPair: {},
       streakDays: 0,
       lastActiveDate: null,
       dailyCompletedIds: [],
@@ -34,6 +45,12 @@ describe('Daily Session Timer, Chord/Scale Guide & 22-Fret Real Guitar Geometry'
     expect(next.dailyPracticeSec).toBe(65);
     expect(next.streakDays).toBe(1);
     expect(next.lastActiveDate).toBe(iso);
+
+    // Best 1-minute chord change record only updates on higher score
+    const best1 = recordChordChangeBest(next, 'E7__A7', 32);
+    expect(best1.bestChangesByPair['E7__A7']).toBe(32);
+    const best2 = recordChordChangeBest(best1, 'E7__A7', 24);
+    expect(best2.bestChangesByPair['E7__A7']).toBe(32);
   });
 
   it('provides complete Blues chords, Drop D/C power chords, finger names, and scales', () => {
@@ -49,14 +66,12 @@ describe('Daily Session Timer, Chord/Scale Guide & 22-Fret Real Guitar Geometry'
   it('matches real 22-fret 12-TET spacing and chooses Cerca vs Completa accurately', () => {
     expect(physicalFretRatio(0)).toBe(0);
     expect(physicalFretRatio(22)).toBeCloseTo(1, 5);
-    // On a real 22-fret neck, fret 12 sits at ~69.5% of the neck length and is half the width of fret 1
     expect(physicalFretRatio(12)).toBeGreaterThan(0.69);
-    expect(physicalFretRatio(12)).toBeLessThan(0.70);
+    expect(physicalFretRatio(12)).toBeLessThan(0.7);
     const w1 = physicalFretRatio(1) - physicalFretRatio(0);
     const w13 = physicalFretRatio(13) - physicalFretRatio(12);
     expect(w13 / w1).toBeCloseTo(0.5, 4);
 
-    // Compact box exercises default to Guitarra Cerca; wide-spanning exercises default to Guitarra Completa
     expect(shouldDefaultFullGuitar(1, 4, false)).toBe(false);
     expect(shouldDefaultFullGuitar(5, 8, false)).toBe(false);
     expect(shouldDefaultFullGuitar(1, 8, true)).toBe(true);
@@ -66,5 +81,22 @@ describe('Daily Session Timer, Chord/Scale Guide & 22-Fret Real Guitar Geometry'
     expect(computeZoomWindow(5, 8, false)).toEqual({ startFret: 3, endFret: 10, showOpenLane: false });
     expect(describeFretLandmark(12)).toContain('Doble punto');
     expect(describeFretLandmark(15)).toContain('15');
+  });
+
+  it('validates 1-Minute Chord Pairs and 8-slot Strumming Patterns integrity', () => {
+    expect(ONE_MINUTE_PAIRS.length).toBeGreaterThanOrEqual(8);
+    for (const pair of ONE_MINUTE_PAIRS) {
+      expect(BEGINNER_CHORDS[pair.chordA]).toBeDefined();
+      expect(BEGINNER_CHORDS[pair.chordB]).toBeDefined();
+    }
+    expect(getChordChangeLevelLabel(62)).toContain('dominado');
+
+    expect(STRUMMING_PATTERNS.length).toBeGreaterThanOrEqual(6);
+    for (const sp of STRUMMING_PATTERNS) {
+      expect(sp.slots).toHaveLength(8);
+      for (const chId of sp.chordProgression) {
+        expect(BEGINNER_CHORDS[chId]).toBeDefined();
+      }
+    }
   });
 });

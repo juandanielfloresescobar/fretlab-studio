@@ -32,6 +32,7 @@ import {
   addPracticeSeconds,
   getDailyRoutine,
   loadProgress,
+  recordChordChangeBest,
   recordCleanPass,
   type PracticeProgressState,
 } from './practice/progressStore';
@@ -252,6 +253,10 @@ export const App: React.FC = () => {
     setProgress((prev) => recordCleanPass(prev, exerciseId, bpm, stepsCount));
   }, []);
 
+  const handleRecordChordChangeBest = useCallback((pairKey: string, changes: number) => {
+    setProgress((prev) => recordChordChangeBest(prev, pairKey, changes));
+  }, []);
+
   const handleOpenGuidedTuner = useCallback((targetTuningId: string) => {
     setTuningId(targetTuningId);
     setTunerSessionKey((k) => k + 1);
@@ -349,6 +354,7 @@ export const App: React.FC = () => {
               tuningId={tuningId}
               progress={progress}
               onRecordCleanPass={handleRecordCleanPass}
+              onRecordChordChangeBest={handleRecordChordChangeBest}
               onApplyRecommendedRig={handleApplyRecommendedRig}
               onOpenGuidedTuner={handleOpenGuidedTuner}
               onOpenChordGuide={handleOpenChordGuide}

@@ -16,14 +16,12 @@ Enfocado en **técnica de púa**, **Blues**, **Nu Metal (Drop D / Drop C# / Drop
 * **Banco Nu Metal (`6`–`0`)**: *Drop D Chug*, *2000s Scooped*, *Drop C Tight*, *Intro Chorus* y *Octave Heavy* (pre-filtro **TIGHT CUT** 145 Hz y Noise Gate en `AudioWorklet`).
 * **Grabador estéreo WAV 16-bit** en `AudioWorklet` sin pérdida + descarga directa.
 
-### 2. Zona de Práctica Intuitiva (24 Ejercicios · Diapasón Realista · Preview Animado · Guía de Acordes `[G]`)
-* **Diapasón grande con proporciones reales y Mapa de Dedos**: trastes con escala real (más anchos en T1–T5), números grandes arriba, vista **"Tu mástil (6ª↑)"** por defecto (con cambio a *Tablatura 1ª↑*), carril claro `AL AIRE` fuera de la cejuela y **mapa visual de los 4 dedos (`1 Índice`, `2 Medio`, `3 Anular`, `4 Meñique`)**.
+### 2. Zona de Práctica Intuitiva (24 Ejercicios · Cambios 1 Min · Rasgueos · Guía `[G]`)
+* **Diapasón real de 22 trastes (`Guitarra Cerca` / `Guitarra Completa (22)`)**: proporción física real (`1 - 2^(-n/12)`), ensanchamiento progresivo con ribete blanco, pastilla del mástil tras el T22, puntos exactos (`3, 5, 7, 9`, doble exterior en `12`, `15, 17, 19, 21`), vista **"Tu mástil (6ª↑)"** o *Tablatura (1ª↑)*, **mapa visual de dedos (`1 Índice`–`4 Meñique`)** y colocación en la **zona dulce** detrás de la varilla metálica.
 * **Preview animado paso a paso (`Ver Preview`)**: recorre visual y sonoramente (por gabinete estéreo) cada traste, dedo, vibración de cuerda y golpe de púa antes de tocar, con salto en 1 clic a **`¡Practicar ahora!`**.
-* **Aviso inteligente de afinación**: al elegir un ejercicio en Drop D o Drop C estando en Estándar, ofrece abrir el afinador guiado en 1 clic listo en esa afinación.
-* **Guía Rápida de Acordes y Escalas (`Acordes [G]`)**: consulta y escucha al instante acordes de Blues (`E7`, `A7`, `B7`, `Am`, `Dm`), abiertos y Power Chords en Drop D/C (rasgueo y arpegio nota por nota) + 5 escalas interactivas.
-* **Temporizador de sesión diaria (meta de 15 min)** discreto en la barra superior, sincronizado con tu rutina diaria (3 pasos) y racha.
-* **Batería independiente de 7 grooves** (*Metrónomo*, *Blues Shuffle*, *Slow Blues 6/8*, *Rock 4/4*, *Nu Metal Doble Bombo*, *Nu Metal Breakdown*, *Pop Groove*), utilizable incluso en **Modo Espera**, con volumen propio y **Tap Tempo**.
-* **Motor Anti-Falsos-Errores**: veredicto honesto en 4 estados (`✓`, `~`, `?` sin penalizar, `✕`), escudo de 2º armónico hasta Drop C, guarda anti-cola-de-sustain, calibrador de ruido base de 3 segundos y auditoría en 1 clic.
+* **Entrenador de Cambios de Acordes en 1 Minuto (`Cambios 1m`)**: 8 pares guiados (Abiertos, Blues `E7↔A7↔B7`, Drop D/C) + par personalizable, reloj de 60s, conteo automático con Behringer o `[Espacio]` y récord persistente por par.
+* **Patrones Visuales de Rasgueo (`Rasgueos`)**: 6 grooves en 8 corcheas (`1 & 2 & 3 & 4 &`) con péndulo animado de mano derecha, mano fantasma `(↓)/(↑)`, acentos `↓>`, Palm Mute `PM↓`, cortes secos `×`, guía de guitarra por gabinete y sincronización con las 7 baterías.
+* **Aviso inteligente de afinación**, **Guía Rápida de Acordes/Escalas (`[G]`)**, **Temporizador diario (meta 15m)**, **7 grooves de batería + Tap Tempo** y **Motor Anti-Falsos-Errores** con avisos de trasteo y presión.
 
 ### 3. Jam Looper + Pedal Looper de Guitarra Real (Estilo Ditto)
 * **5 bases de Jam sintetizadas** en Web Audio (batería + bajo) con **mapa de escala de improvisación en vivo** sobre el diapasón.

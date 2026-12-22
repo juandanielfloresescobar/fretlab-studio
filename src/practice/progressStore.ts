@@ -9,6 +9,7 @@ export interface ExerciseStats {
 
 export interface PracticeProgressState {
   byExercise: Record<string, ExerciseStats>;
+  bestChangesByPair: Record<string, number>;
   streakDays: number;
   lastActiveDate: string | null; // YYYY-MM-DD
   dailyCompletedIds: string[];
@@ -44,6 +45,7 @@ export function loadProgress(): PracticeProgressState {
     if (!raw) {
       return {
         byExercise: {},
+        bestChangesByPair: {},
         streakDays: 0,
         lastActiveDate: null,
         dailyCompletedIds: [],
@@ -56,6 +58,7 @@ export function loadProgress(): PracticeProgressState {
     const isSameDay = parsed.dailyDate === today;
     return {
       byExercise: parsed.byExercise ?? {},
+      bestChangesByPair: parsed.bestChangesByPair ?? {},
       streakDays: parsed.streakDays ?? 0,
       lastActiveDate: parsed.lastActiveDate ?? null,
       dailyCompletedIds: isSameDay ? parsed.dailyCompletedIds ?? [] : [],
@@ -66,6 +69,7 @@ export function loadProgress(): PracticeProgressState {
   } catch {
     return {
       byExercise: {},
+      bestChangesByPair: {},
       streakDays: 0,
       lastActiveDate: null,
       dailyCompletedIds: [],
@@ -82,6 +86,25 @@ export function saveProgress(state: PracticeProgressState): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export function recordChordChangeBest(
+  state: PracticeProgressState,
+  pairKey: string,
+  changes: number,
+): PracticeProgressState {
+  if (changes <= 0) return state;
+  const prevBest = state.bestChangesByPair[pairKey] ?? 0;
+  if (changes <= prevBest) return state;
+  const next: PracticeProgressState = {
+    ...state,
+    bestChangesByPair: {
+      ...state.bestChangesByPair,
+      [pairKey]: changes,
+    },
+  };
+  saveProgress(next);
+  return next;
 }
 
 export function addPracticeSeconds(

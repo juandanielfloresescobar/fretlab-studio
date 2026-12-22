@@ -47,9 +47,17 @@ import {
   type PracticeExercise,
 } from '../practice/exercises';
 import {
+  ONE_MINUTE_PAIRS,
+  STRUMMING_PATTERNS,
+} from '../practice/chordTrainersData';
+import {
   getDailyRoutine,
   type PracticeProgressState,
 } from '../practice/progressStore';
+import {
+  OneMinuteChangesStage,
+  StrummingPatternsStage,
+} from './ChordTrainers';
 import {
   FretboardSvg,
   LeftHandFingerGuide,
@@ -61,6 +69,7 @@ interface PracticeViewProps {
   tuningId: string;
   progress: PracticeProgressState;
   onRecordCleanPass: (exerciseId: string, bpm: number, stepsCount: number) => void;
+  onRecordChordChangeBest: (pairKey: string, changes: number) => void;
   onApplyRecommendedRig: (presetId: string, tuningId: string) => void;
   onOpenGuidedTuner: (targetTuningId: string) => void;
   onOpenChordGuide: (chordId?: string) => void;
@@ -71,6 +80,7 @@ interface PracticeViewProps {
 }
 
 type PracticeMode = 'wait' | 'play-along';
+type PracticeArea = 'drills' | 'changes' | 'strum';
 type FilterTrack = 'Todos' | ExerciseTrack;
 
 const VERDICT_LABEL: Record<EvaluationVerdict, string> = {
@@ -241,6 +251,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   tuningId,
   progress,
   onRecordCleanPass,
+  onRecordChordChangeBest,
   onApplyRecommendedRig,
   onOpenGuidedTuner,
   onOpenChordGuide,
@@ -249,6 +260,16 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   onFlagFalseError,
   onOpenAuditTab,
 }) => {
+  const [practiceArea, setPracticeArea] = useState<PracticeArea>('drills');
+  const [selectedPairId, setSelectedPairId] = useState(ONE_MINUTE_PAIRS[0].id);
+  const [customChordA, setCustomChordA] = useState(ONE_MINUTE_PAIRS[0].chordA);
+  const [customChordB, setCustomChordB] = useState(ONE_MINUTE_PAIRS[0].chordB);
+  const [selectedStrumId, setSelectedStrumId] = useState(STRUMMING_PATTERNS[1].id);
+  const [subTrainerActive, setSubTrainerActive] = useState(false);
+
+  const selectedPair = ONE_MINUTE_PAIRS.find((p) => p.id === selectedPairId) ?? ONE_MINUTE_PAIRS[0];
+  const selectedStrum = STRUMMING_PATTERNS.find((s) => s.id === selectedStrumId) ?? STRUMMING_PATTERNS[0];
+
   const [filterTrack, setFilterTrack] = useState<FilterTrack>('Todos');
   const [selectedId, setSelectedId] = useState(PRACTICE_EXERCISES[0].id);
   const exercise: PracticeExercise =
@@ -301,11 +322,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   }, [bpm, drumVol, mode, speedTrainer, exercise, calibration, stepIdx]);
 
   useEffect(() => {
-    onPracticeActiveChange?.(isRunning || drumsOn || isPreviewing);
+    onPracticeActiveChange?.(isRunning || drumsOn || isPreviewing || subTrainerActive);
     return () => {
       onPracticeActiveChange?.(false);
     };
-  }, [isRunning, drumsOn, isPreviewing, onPracticeActiveChange]);
+  }, [isRunning, drumsOn, isPreviewing, subTrainerActive, onPracticeActiveChange]);
 
   const tuning = getTuningById(tuningId);
   const recommendedTuning = getTuningById(exercise.recommendedTuning);
@@ -494,13 +515,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   };
 
   useEffect(() => {
+    if (practiceArea !== 'drills') return;
     const handler = () => {
       const btn = document.getElementById('btn-exercise-start');
       btn?.click();
     };
     window.addEventListener('fretlab:toggle-play', handler);
     return () => window.removeEventListener('fretlab:toggle-play', handler);
-  }, []);
+  }, [practiceArea]);
 
   useEffect(() => {
     ampEngine.rhythm.setBpm(bpm);
@@ -701,11 +723,47 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   const activeBusy = isRunning || countInBeat !== null;
 
+  const switchPracticeArea = (nextArea: PracticeArea) => {
+    stopPractice();
+    setSubTrainerActive(false);
+    setPracticeArea(nextArea);
+  };
+
   return (
     <div className="view-grid-split">
-      {/* Left Sidebar: Daily Routine + 4 Filter Pills + 24-Exercise Library */}
-      <aside className="panel panel-flex" aria-label="Rutina diaria y 24 ejercicios">
-        <div className="panel-head">
+      {/* Left Sidebar: 3-Mode Practice Switcher + Daily Routine + Active Library */}
+      <aside className="panel panel-flex" aria-label="Rutina diaria, ejercicios, cambios 1 min y rasgueos">
+        <div className="segmented" style={{ width: '100%', marginBottom: 8 }} role="group" aria-label="Modo de entrenamiento">
+          <button
+            id="btn-practice-mode-drills"
+            type="button"
+            style={{ flex: 1, padding: '3px 4px' }}
+            className={practiceArea === 'drills' ? 'active' : ''}
+            onClick={() => switchPracticeArea('drills')}
+          >
+            Ejercicios
+          </button>
+          <button
+            id="btn-practice-mode-changes"
+            type="button"
+            style={{ flex: 1, padding: '3px 4px' }}
+            className={practiceArea === 'changes' ? 'active' : ''}
+            onClick={() => switchPracticeArea('changes')}
+          >
+            Cambios 1m
+          </button>
+          <button
+            id="btn-practice-mode-strum"
+            type="button"
+            style={{ flex: 1, padding: '3px 4px' }}
+            className={practiceArea === 'strum' ? 'active' : ''}
+            onClick={() => switchPracticeArea('strum')}
+          >
+            Rasgueos
+          </button>
+        </div>
+
+        <div className="panel-head" style={{ marginBottom: 6 }}>
           <h2 className="panel-title">Rutina Diaria</h2>
           <span className="mono-strong" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <Flame size={12} /> {progress.streakDays}d
@@ -720,6 +778,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               className={`routine-pill ${slot.done ? 'done' : ''}`}
               title={slot.title}
               onClick={() => {
+                setPracticeArea('drills');
                 const ex = PRACTICE_EXERCISES.find((e) => e.id === slot.exerciseId);
                 if (ex) selectExercise(ex);
               }}
@@ -735,50 +794,129 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           ))}
         </div>
 
-        <div className="segmented" style={{ width: '100%', marginBottom: 8 }} role="group" aria-label="Filtrar ejercicios">
-          {(['Todos', 'Púa', 'Blues', 'Nu Metal'] as FilterTrack[]).map((tr) => {
-            const count =
-              tr === 'Todos'
-                ? PRACTICE_EXERCISES.length
-                : PRACTICE_EXERCISES.filter((e) => e.track === tr).length;
-            return (
-              <button
-                key={tr}
-                type="button"
-                style={{ flex: 1, padding: '2px 4px' }}
-                className={filterTrack === tr ? 'active' : ''}
-                onClick={() => setFilterTrack(tr)}
-              >
-                {tr === 'Todos' ? `Todos ${count}` : `${tr} ${count}`}
-              </button>
-            );
-          })}
-        </div>
+        {practiceArea === 'drills' && (
+          <>
+            <div className="segmented" style={{ width: '100%', marginBottom: 8 }} role="group" aria-label="Filtrar ejercicios">
+              {(['Todos', 'Púa', 'Blues', 'Nu Metal'] as FilterTrack[]).map((tr) => {
+                const count =
+                  tr === 'Todos'
+                    ? PRACTICE_EXERCISES.length
+                    : PRACTICE_EXERCISES.filter((e) => e.track === tr).length;
+                return (
+                  <button
+                    key={tr}
+                    type="button"
+                    style={{ flex: 1, padding: '2px 4px' }}
+                    className={filterTrack === tr ? 'active' : ''}
+                    onClick={() => setFilterTrack(tr)}
+                  >
+                    {tr === 'Todos' ? `Todos ${count}` : `${tr} ${count}`}
+                  </button>
+                );
+              })}
+            </div>
 
-        <div className="scroll-list">
-          {visibleExercises.map((ex) => {
-            const st = progress.byExercise[ex.id];
-            return (
+            <div className="scroll-list">
+              {visibleExercises.map((ex) => {
+                const st = progress.byExercise[ex.id];
+                return (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    className={`list-card ${ex.id === exercise.id ? 'active' : ''}`}
+                    onClick={() => selectExercise(ex)}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className="mono">
+                        {ex.track.toUpperCase()} · {ex.focusTag}
+                      </span>
+                      <span className="mono">{st ? `★ ${st.bestBpm}` : `${ex.durationMin}m`}</span>
+                    </div>
+                    <div className="list-title">{ex.title}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {practiceArea === 'changes' && (
+          <div className="scroll-list">
+            {ONE_MINUTE_PAIRS.map((p) => {
+              const chA = BEGINNER_CHORDS[p.chordA];
+              const chB = BEGINNER_CHORDS[p.chordB];
+              const best = progress.bestChangesByPair[`${p.chordA}__${p.chordB}`] ?? 0;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`list-card ${p.id === selectedPair.id ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedPairId(p.id);
+                    setCustomChordA(p.chordA);
+                    setCustomChordB(p.chordB);
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="mono">{p.style.toUpperCase()}</span>
+                    <span className="mono">{best > 0 ? `★ ${best}/m` : `Meta ${p.goalChanges}`}</span>
+                  </div>
+                  <div className="list-title">
+                    {chA?.symbol ?? p.chordA} ↔ {chB?.symbol ?? p.chordB}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {practiceArea === 'strum' && (
+          <div className="scroll-list">
+            {STRUMMING_PATTERNS.map((sp) => (
               <button
-                key={ex.id}
+                key={sp.id}
                 type="button"
-                className={`list-card ${ex.id === exercise.id ? 'active' : ''}`}
-                onClick={() => selectExercise(ex)}
+                className={`list-card ${sp.id === selectedStrum.id ? 'active' : ''}`}
+                onClick={() => setSelectedStrumId(sp.id)}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="mono">
-                    {ex.track.toUpperCase()} · {ex.focusTag}
-                  </span>
-                  <span className="mono">{st ? `★ ${st.bestBpm}` : `${ex.durationMin}m`}</span>
+                  <span className="mono">{sp.style.toUpperCase()}</span>
+                  <span className="mono">{sp.defaultBpm} BPM</span>
                 </div>
-                <div className="list-title">{ex.title}</div>
+                <div className="list-title">{sp.title}</div>
               </button>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
       </aside>
 
-      {/* Right Main Animated Practice Stage */}
+      {/* Right Main Active Stage */}
+      {practiceArea === 'changes' ? (
+        <OneMinuteChangesStage
+          key={`${selectedPair.id}-${customChordA}-${customChordB}`}
+          pair={selectedPair}
+          chordAId={customChordA}
+          chordBId={customChordB}
+          tuningId={tuningId}
+          noiseFloorDb={calibration.noiseFloorDb}
+          bestRecord={progress.bestChangesByPair[`${customChordA}__${customChordB}`] ?? 0}
+          onChangeCustomChord={(side, id) => {
+            if (side === 'A') setCustomChordA(id);
+            else setCustomChordB(id);
+          }}
+          onSaveRecord={onRecordChordChangeBest}
+          onOpenGuidedTuner={onOpenGuidedTuner}
+          onActiveChange={setSubTrainerActive}
+        />
+      ) : practiceArea === 'strum' ? (
+        <StrummingPatternsStage
+          key={selectedStrum.id}
+          pattern={selectedStrum}
+          tuningId={tuningId}
+          onOpenGuidedTuner={onOpenGuidedTuner}
+          onActiveChange={setSubTrainerActive}
+        />
+      ) : (
       <section className="panel panel-flex" style={{ gap: 7, position: 'relative' }} aria-label="Zona activa de práctica">
         {/* Clean Header + Celebration Toast + Preview & Practice Actions */}
         <div className="panel-head" style={{ marginBottom: 0 }}>
@@ -1191,6 +1329,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         </div>
       </section>
+      )}
     </div>
   );
 };
