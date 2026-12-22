@@ -271,4 +271,117 @@ export const BEGINNER_CHORDS: Record<string, ChordDefinition> = {
     rootPitchClass: 7,
     tipEs: 'Desliza el mismo dedo plano al traste 5 (cuerdas 6, 5 y 4).',
   },
+  Dm: {
+    id: 'Dm',
+    symbol: 'Dm',
+    nameEs: 'Re menor',
+    frets: [null, null, 0, 2, 3, 1],
+    fingers: [null, null, null, 2, 3, 1],
+    pitchClasses: [2, 5, 9],
+    rootPitchClass: 2,
+    tipEs: 'Rasguea desde la 4ª cuerda (Re al aire). Dedo 1 en 1ª cuerda T1.',
+  },
+  C5DropC: {
+    id: 'C5DropC',
+    symbol: 'C5 (Drop C)',
+    nameEs: 'Power Chord Do (Drop C)',
+    frets: [0, 0, 0, null, null, null],
+    fingers: [null, null, null, null, null, null],
+    pitchClasses: [0, 7],
+    rootPitchClass: 0,
+    tipEs: 'En Drop C, las 3 cuerdas graves al aire suenan como un C5 masivo.',
+  },
+  Eb5DropC: {
+    id: 'Eb5DropC',
+    symbol: 'Eb5 (Drop C)',
+    nameEs: 'Power Chord Mib (Drop C)',
+    frets: [3, 3, 3, null, null, null],
+    fingers: [1, 1, 1, null, null, null],
+    pitchClasses: [3, 10],
+    rootPitchClass: 3,
+    tipEs: 'Cejilla plana con dedo Índice (1) en el traste 3 sobre cuerdas 6, 5 y 4.',
+  },
+  F5DropC: {
+    id: 'F5DropC',
+    symbol: 'F5 (Drop C)',
+    nameEs: 'Power Chord Fa (Drop C)',
+    frets: [5, 5, 5, null, null, null],
+    fingers: [1, 1, 1, null, null, null],
+    pitchClasses: [5, 0],
+    rootPitchClass: 5,
+    tipEs: 'Desliza el dedo Índice (1) plano al traste 5 sobre cuerdas 6, 5 y 4.',
+  },
 };
+
+export const FINGER_LABELS_ES: Record<number, { short: string; full: string }> = {
+  0: { short: 'Al aire', full: 'Sin pisar (Al aire)' },
+  1: { short: 'Índice', full: 'Dedo 1 · Índice' },
+  2: { short: 'Medio', full: 'Dedo 2 · Medio' },
+  3: { short: 'Anular', full: 'Dedo 3 · Anular' },
+  4: { short: 'Meñique', full: 'Dedo 4 · Meñique' },
+};
+
+export interface ScaleDefinition {
+  id: string;
+  name: string;
+  style: 'Blues' | 'Nu Metal';
+  tuningId: string;
+  rootPitchClass: number;
+  pitchClasses: number[];
+  sampleMidis: number[];
+  tipEs: string;
+}
+
+export const GUITAR_SCALES: ScaleDefinition[] = [
+  {
+    id: 'em-pentatonic',
+    name: 'Pentatónica Menor de Mi (Abierta)',
+    style: 'Blues',
+    tuningId: 'standard',
+    rootPitchClass: 4,
+    pitchClasses: [4, 7, 9, 11, 2],
+    sampleMidis: [40, 43, 45, 47, 50, 52, 55, 57, 59, 62, 64],
+    tipEs: 'La escala más fácil para empezar a improvisar Blues usando cuerdas al aire y trastes 2–3.',
+  },
+  {
+    id: 'am-pentatonic',
+    name: 'Pentatónica Menor de La (Caja 1 · T5–T8)',
+    style: 'Blues',
+    tuningId: 'standard',
+    rootPitchClass: 9,
+    pitchClasses: [9, 0, 2, 4, 7],
+    sampleMidis: [45, 48, 50, 52, 55, 57, 60, 62, 64, 67, 69],
+    tipEs: 'Dedo 1 en traste 5, dedo 3 en traste 7 y dedo 4 en traste 8. Muévela a cualquier tono.',
+  },
+  {
+    id: 'a-blues',
+    name: 'Escala de Blues en La (con Nota Blue)',
+    style: 'Blues',
+    tuningId: 'standard',
+    rootPitchClass: 9,
+    pitchClasses: [9, 0, 2, 3, 4, 7],
+    sampleMidis: [45, 48, 50, 51, 52, 55, 57, 60, 62, 63, 64, 67, 69],
+    tipEs: 'Agrega el Mib (traste 6 en 5ª cuerda y traste 8 en 3ª) para el color clásico del Blues.',
+  },
+  {
+    id: 'd-phrygian-dropd',
+    name: 'Frigio Oscuro en Re (Drop D)',
+    style: 'Nu Metal',
+    tuningId: 'drop-d',
+    rootPitchClass: 2,
+    pitchClasses: [2, 3, 5, 7, 9, 10, 0],
+    sampleMidis: [38, 39, 41, 43, 45, 46, 48, 50],
+    tipEs: 'El semitono T0 → T1 en 6ª cuerda (Drop D) crea la tensión oscura típica del Nu Metal.',
+  },
+  {
+    id: 'c-minor-dropc',
+    name: 'Menor Natural Pesada en Do (Drop C)',
+    style: 'Nu Metal',
+    tuningId: 'drop-c',
+    rootPitchClass: 0,
+    pitchClasses: [0, 2, 3, 5, 7, 8, 10],
+    sampleMidis: [36, 38, 39, 41, 43, 44, 46, 48],
+    tipEs: 'Usa 6ª cuerda al aire (C2) con Palm Mute alternando trastes 1, 3, 5 y 6.',
+  },
+];
+

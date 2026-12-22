@@ -13,6 +13,7 @@ import {
   type PresetBank,
 } from './audio/presets';
 import { AmpRackView } from './components/AmpRackView';
+import { ChordScaleGuideModal } from './components/ChordScaleGuideModal';
 import { FalseErrorAuditView } from './components/FalseErrorAuditView';
 import { GlobalTunerModal } from './components/GlobalTunerModal';
 import { JamLooperView } from './components/JamLooperView';
@@ -28,6 +29,7 @@ import {
   type CalibrationProfile,
 } from './practice/evaluationEngine';
 import {
+  addPracticeSeconds,
   getDailyRoutine,
   loadProgress,
   recordCleanPass,
@@ -49,6 +51,9 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<StudioTab>('amp');
   const [theme, setTheme] = useState<StudioTheme>(() => loadInitialTheme());
   const [tunerOpen, setTunerOpen] = useState(false);
+  const [tunerSessionKey, setTunerSessionKey] = useState(0);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideChordId, setGuideChordId] = useState<string | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   // Audio I/O
@@ -65,15 +70,19 @@ export const App: React.FC = () => {
   const [customPresets, setCustomPresets] = useState<AmpPreset[]>(() => loadCustomPresets());
   const [tuningId, setTuningId] = useState('standard');
 
-  // Metronome & WAV Recording
+  // Metronome, WAV Recording & 15-Min Daily Session Timer
   const [quickMetronomeOn, setQuickMetronomeOn] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [takes, setTakes] = useState<RecordedTake[]>([]);
+  const [practiceActive, setPracticeActive] = useState(false);
+  const [manualTimerOn, setManualTimerOn] = useState(false);
 
   // Practice Progress & Anti-False-Error Audit
   const [progress, setProgress] = useState<PracticeProgressState>(() => loadProgress());
   const [calibration, setCalibration] = useState<CalibrationProfile>(() => loadCalibrationProfile());
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+
+  const sessionTimerRunning = manualTimerOn || practiceActive || isConnected || quickMetronomeOn;
 
   // Apply B&W theme attribute cleanly
   useEffect(() => {
@@ -84,6 +93,17 @@ export const App: React.FC = () => {
       // ignore
     }
   }, [theme]);
+
+  // Increment real daily practice timer every second while actively playing/practicing
+  useEffect(() => {
+    if (!sessionTimerRunning) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setProgress((prev) => addPracticeSeconds(prev, 1));
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sessionTimerRunning]);
 
   const auditSummary = useMemo(
     () => analyzeFalseErrorAudit(auditEvents, calibration),
@@ -232,6 +252,17 @@ export const App: React.FC = () => {
     setProgress((prev) => recordCleanPass(prev, exerciseId, bpm, stepsCount));
   }, []);
 
+  const handleOpenGuidedTuner = useCallback((targetTuningId: string) => {
+    setTuningId(targetTuningId);
+    setTunerSessionKey((k) => k + 1);
+    setTunerOpen(true);
+  }, []);
+
+  const handleOpenChordGuide = useCallback((chordId?: string) => {
+    setGuideChordId(chordId);
+    setGuideOpen(true);
+  }, []);
+
   const shortcutHandlers = useMemo(
     () => ({
       onSelectPresetIndex: (idx: number) => {
@@ -242,6 +273,7 @@ export const App: React.FC = () => {
       onToggleMetronome: () => void handleToggleQuickMetronome(),
       onToggleRecord: () => void handleToggleRecord(),
       onJumpTuner: () => setTunerOpen((v) => !v),
+      onToggleGuide: () => setGuideOpen((v) => !v),
       onToggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
       onToggleHelp: () => setShowShortcuts((s) => !s),
     }),
@@ -256,9 +288,15 @@ export const App: React.FC = () => {
         activeTab={activeTab}
         theme={theme}
         tunerOpen={tunerOpen}
+        guideOpen={guideOpen}
+        dailyPracticeSec={progress.dailyPracticeSec}
+        dailyGoalMin={progress.dailyGoalMin}
+        sessionTimerRunning={sessionTimerRunning}
         onSelectTab={setActiveTab}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onToggleTuner={() => setTunerOpen((v) => !v)}
+        onToggleGuide={() => setGuideOpen((v) => !v)}
+        onToggleSessionTimer={() => setManualTimerOn((v) => !v)}
         onToggleShortcuts={() => setShowShortcuts((s) => !s)}
         devices={devices}
         selectedDeviceId={selectedDeviceId}
@@ -312,6 +350,9 @@ export const App: React.FC = () => {
               progress={progress}
               onRecordCleanPass={handleRecordCleanPass}
               onApplyRecommendedRig={handleApplyRecommendedRig}
+              onOpenGuidedTuner={handleOpenGuidedTuner}
+              onOpenChordGuide={handleOpenChordGuide}
+              onPracticeActiveChange={setPracticeActive}
               onRecordAuditEvent={handleRecordAuditEvent}
               onFlagFalseError={(id) =>
                 setAuditEvents((prev) => prev.map((ev) => (ev.id === id ? { ...ev, flaggedFalseError: true } : ev)))
@@ -353,8 +394,8 @@ export const App: React.FC = () => {
       <footer className="studio-footer">
         <span>
           Atajos: <strong>1–5</strong> Blues · <strong>6–0</strong> Nu Metal · <strong>T</strong> Afinador ·{' '}
-          <strong>Espacio</strong> Play/Stop · <strong>M</strong> Click · <strong>R</strong> WAV ·{' '}
-          <strong>D</strong> Tema · <strong>?</strong> Ayuda
+          <strong>G</strong> Acordes · <strong>Espacio</strong> Play/Stop · <strong>M</strong> Click ·{' '}
+          <strong>R</strong> WAV · <strong>D</strong> Tema
         </span>
         <span>
           Rutina hoy: {dailyCompletedCount}/3 · Racha: {progress.streakDays}d · MITNC-1.0 · Cloudflare Edge
@@ -362,6 +403,7 @@ export const App: React.FC = () => {
       </footer>
 
       <GlobalTunerModal
+        key={tunerSessionKey}
         open={tunerOpen}
         tuningId={tuningId}
         noiseFloorDb={calibration.noiseFloorDb}
@@ -369,6 +411,13 @@ export const App: React.FC = () => {
         onTuningChange={setTuningId}
         onToggleMute={() => handleUpdateSettings({ ...ampSettings, monitorMuted: !ampSettings.monitorMuted })}
         onClose={() => setTunerOpen(false)}
+      />
+
+      <ChordScaleGuideModal
+        key={`guide-${guideChordId ?? 'default'}-${guideOpen ? 'open' : 'closed'}`}
+        open={guideOpen}
+        initialChordId={guideChordId}
+        onClose={() => setGuideOpen(false)}
       />
 
       {showShortcuts && (
@@ -384,11 +433,11 @@ export const App: React.FC = () => {
               <div><span className="kbd">1</span>–<span className="kbd">5</span> Presets Blues</div>
               <div><span className="kbd">6</span>–<span className="kbd">0</span> Presets Nu Metal</div>
               <div><span className="kbd">T</span> Afinador global guiado</div>
+              <div><span className="kbd">G</span> Guía de Acordes &amp; Escalas</div>
               <div><span className="kbd">Espacio</span> Iniciar / Pausar</div>
               <div><span className="kbd">M</span> Metrónomo rápido</div>
               <div><span className="kbd">R</span> Grabar / Detener WAV</div>
               <div><span className="kbd">D</span> Cambiar Oscuro / Claro</div>
-              <div><span className="kbd">?</span> Mostrar / Ocultar ayuda</div>
             </div>
           </div>
         </div>

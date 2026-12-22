@@ -13,6 +13,8 @@ export interface PracticeProgressState {
   lastActiveDate: string | null; // YYYY-MM-DD
   dailyCompletedIds: string[];
   dailyDate: string;
+  dailyPracticeSec: number;
+  dailyGoalMin: number;
 }
 
 const PROGRESS_KEY = 'fretlab_progress_v2';
@@ -28,6 +30,13 @@ function yesterdayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+export function formatSessionTime(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function loadProgress(): PracticeProgressState {
   const today = todayIso();
   try {
@@ -39,15 +48,20 @@ export function loadProgress(): PracticeProgressState {
         lastActiveDate: null,
         dailyCompletedIds: [],
         dailyDate: today,
+        dailyPracticeSec: 0,
+        dailyGoalMin: 15,
       };
     }
-    const parsed = JSON.parse(raw) as PracticeProgressState;
+    const parsed = JSON.parse(raw) as Partial<PracticeProgressState>;
+    const isSameDay = parsed.dailyDate === today;
     return {
       byExercise: parsed.byExercise ?? {},
       streakDays: parsed.streakDays ?? 0,
       lastActiveDate: parsed.lastActiveDate ?? null,
-      dailyCompletedIds: parsed.dailyDate === today ? parsed.dailyCompletedIds ?? [] : [],
+      dailyCompletedIds: isSameDay ? parsed.dailyCompletedIds ?? [] : [],
       dailyDate: today,
+      dailyPracticeSec: isSameDay ? parsed.dailyPracticeSec ?? 0 : 0,
+      dailyGoalMin: parsed.dailyGoalMin ?? 15,
     };
   } catch {
     return {
@@ -56,6 +70,8 @@ export function loadProgress(): PracticeProgressState {
       lastActiveDate: null,
       dailyCompletedIds: [],
       dailyDate: today,
+      dailyPracticeSec: 0,
+      dailyGoalMin: 15,
     };
   }
 }
@@ -66,6 +82,34 @@ export function saveProgress(state: PracticeProgressState): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export function addPracticeSeconds(
+  state: PracticeProgressState,
+  deltaSec: number,
+): PracticeProgressState {
+  const today = todayIso();
+  const baseSec = state.dailyDate === today ? state.dailyPracticeSec : 0;
+  const nextSec = baseSec + Math.max(0, Math.floor(deltaSec));
+
+  let streakDays = state.streakDays;
+  let lastActiveDate = state.lastActiveDate;
+  // Credit streak automatically once the user logs at least 60s of real practice today
+  if (nextSec >= 60 && lastActiveDate !== today) {
+    streakDays = lastActiveDate === yesterdayIso() ? state.streakDays + 1 : 1;
+    lastActiveDate = today;
+  }
+
+  const next: PracticeProgressState = {
+    ...state,
+    dailyDate: today,
+    dailyCompletedIds: state.dailyDate === today ? state.dailyCompletedIds : [],
+    dailyPracticeSec: nextSec,
+    streakDays,
+    lastActiveDate,
+  };
+  saveProgress(next);
+  return next;
 }
 
 export function recordCleanPass(
@@ -93,6 +137,7 @@ export function recordCleanPass(
       : [exerciseId];
 
   const next: PracticeProgressState = {
+    ...state,
     byExercise: {
       ...state.byExercise,
       [exerciseId]: {
@@ -106,6 +151,7 @@ export function recordCleanPass(
     lastActiveDate: today,
     dailyCompletedIds: dailyCompleted,
     dailyDate: today,
+    dailyPracticeSec: state.dailyDate === today ? state.dailyPracticeSec : 0,
   };
 
   saveProgress(next);

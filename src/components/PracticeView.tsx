@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Check,
   Disc3,
+  Eye,
   Flag,
   Flame,
+  Gauge,
   Hand,
   HelpCircle,
   Play,
@@ -18,7 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import { ampEngine } from '../audio/ampEngine';
-import { BEGINNER_CHORDS, fretToMidi, getTuningById } from '../audio/musicTheory';
+import {
+  BEGINNER_CHORDS,
+  FINGER_LABELS_ES,
+  fretToMidi,
+  getTuningById,
+} from '../audio/musicTheory';
 import {
   computeTapTempoBpm,
   DRUM_PATTERN_OPTIONS,
@@ -42,7 +50,11 @@ import {
   getDailyRoutine,
   type PracticeProgressState,
 } from '../practice/progressStore';
-import { FretboardSvg, type FretHitEffect } from './FretboardSvg';
+import {
+  FretboardSvg,
+  LeftHandFingerGuide,
+  type FretHitEffect,
+} from './FretboardSvg';
 
 interface PracticeViewProps {
   calibration: CalibrationProfile;
@@ -50,6 +62,9 @@ interface PracticeViewProps {
   progress: PracticeProgressState;
   onRecordCleanPass: (exerciseId: string, bpm: number, stepsCount: number) => void;
   onApplyRecommendedRig: (presetId: string, tuningId: string) => void;
+  onOpenGuidedTuner: (targetTuningId: string) => void;
+  onOpenChordGuide: (chordId?: string) => void;
+  onPracticeActiveChange?: (active: boolean) => void;
   onRecordAuditEvent: (event: AuditEvent) => void;
   onFlagFalseError: (eventId: string) => void;
   onOpenAuditTab: () => void;
@@ -65,42 +80,57 @@ const VERDICT_LABEL: Record<EvaluationVerdict, string> = {
   wrong: '✕ DISTINTA',
 };
 
-const ChordDiagramBwSvg: React.FC<{ chordId: string }> = ({ chordId }) => {
+export const ChordDiagramBwSvg: React.FC<{ chordId: string; large?: boolean }> = ({
+  chordId,
+  large = false,
+}) => {
   const chord = BEGINNER_CHORDS[chordId];
   if (!chord) return null;
-  const w = 166;
-  const h = 148;
-  const left = 22;
-  const top = 28;
-  const gridW = 122;
-  const gridH = 100;
+  const w = large ? 228 : 188;
+  const h = large ? 204 : 172;
+  const left = 28;
+  const top = 34;
+  const gridW = w - 56;
+  const gridH = h - 66;
   const strStep = gridW / 5;
-  const fretStep = gridH / 4;
+  const fretStep = gridH / 5;
+  const stringLabels = ['6ª', '5ª', '4ª', '3ª', '2ª', '1ª'];
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} width="166" height="148" aria-label={`Acorde ${chord.symbol}`}>
+    <svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} aria-label={`Acorde ${chord.symbol}`}>
       <text
         x={w / 2}
-        y={15}
+        y={16}
         textAnchor="middle"
         fill="var(--fg-primary)"
-        fontSize="13.5"
+        fontSize={large ? '15.5' : '14'}
         fontWeight="700"
         fontFamily="Space Grotesk, sans-serif"
       >
         {chord.symbol}
       </text>
-      <rect x={left - 2} y={top} width={gridW + 4} height={4} fill="var(--fg-primary)" rx="1.5" />
-      {[1, 2, 3, 4].map((f) => (
-        <line
-          key={f}
-          x1={left}
-          y1={top + f * fretStep}
-          x2={left + gridW}
-          y2={top + f * fretStep}
-          stroke="var(--border-subtle)"
-          strokeWidth="1.2"
-        />
+      <rect x={left - 2} y={top} width={gridW + 4} height={4.5} fill="var(--fg-primary)" rx="1.5" />
+      {[1, 2, 3, 4, 5].map((f) => (
+        <g key={f}>
+          <line
+            x1={left}
+            y1={top + f * fretStep}
+            x2={left + gridW}
+            y2={top + f * fretStep}
+            stroke="var(--border-subtle)"
+            strokeWidth="1.2"
+          />
+          <text
+            x={left - 11}
+            y={top + (f - 0.5) * fretStep + 3.5}
+            textAnchor="middle"
+            fill="var(--fg-muted)"
+            fontSize="9.5"
+            fontFamily="JetBrains Mono, monospace"
+          >
+            {f}
+          </text>
+        </g>
       ))}
       {[0, 1, 2, 3, 4, 5].map((i) => {
         const x = left + i * strStep;
@@ -114,15 +144,15 @@ const ChordDiagramBwSvg: React.FC<{ chordId: string }> = ({ chordId }) => {
               x2={x}
               y2={top + gridH}
               stroke="var(--fret-string)"
-              strokeWidth={2 - i * 0.2}
+              strokeWidth={2.2 - i * 0.24}
             />
             {fret === null && (
               <text
                 x={x}
-                y={top - 5}
+                y={top - 6}
                 textAnchor="middle"
                 fill="var(--fg-muted)"
-                fontSize="11"
+                fontSize="12"
                 fontWeight="700"
                 fontFamily="JetBrains Mono, monospace"
               >
@@ -130,24 +160,35 @@ const ChordDiagramBwSvg: React.FC<{ chordId: string }> = ({ chordId }) => {
               </text>
             )}
             {fret === 0 && (
-              <circle cx={x} cy={top - 8} r="4" fill="none" stroke="var(--fg-primary)" strokeWidth="1.6" />
+              <circle cx={x} cy={top - 9} r="4.5" fill="none" stroke="var(--fg-primary)" strokeWidth="1.8" />
             )}
             {fret !== null && fret > 0 && (
               <g>
-                <circle cx={x} cy={top + (fret - 0.5) * fretStep} r="8.5" fill="var(--inv-bg)" />
+                <circle cx={x} cy={top + (fret - 0.5) * fretStep} r={large ? 10 : 8.8} fill="var(--inv-bg)" />
                 <text
                   x={x}
-                  y={top + (fret - 0.5) * fretStep + 3}
+                  y={top + (fret - 0.5) * fretStep + 3.5}
                   textAnchor="middle"
                   fill="var(--inv-fg)"
-                  fontSize="9.5"
-                  fontWeight="700"
+                  fontSize={large ? '10.5' : '9.5'}
+                  fontWeight="800"
                   fontFamily="JetBrains Mono, monospace"
                 >
-                  {finger ?? ''}
+                  {finger ?? '●'}
                 </text>
               </g>
             )}
+            <text
+              x={x}
+              y={top + gridH + 15}
+              textAnchor="middle"
+              fill="var(--fg-muted)"
+              fontSize="9.5"
+              fontWeight="600"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              {stringLabels[i]}
+            </text>
           </g>
         );
       })}
@@ -201,6 +242,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   progress,
   onRecordCleanPass,
   onApplyRecommendedRig,
+  onOpenGuidedTuner,
+  onOpenChordGuide,
+  onPracticeActiveChange,
   onRecordAuditEvent,
   onFlagFalseError,
   onOpenAuditTab,
@@ -217,7 +261,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [drumVol, setDrumVol] = useState(65);
   const [speedTrainer, setSpeedTrainer] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
+  const [isPreviewing, setIsPreviewing] = useState(false);
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
+  const [dismissedTuningKey, setDismissedTuningKey] = useState<string | null>(null);
 
   const [stepIdx, setStepIdx] = useState(0);
   const [stepVerdicts, setStepVerdicts] = useState<Record<number, EvaluationVerdict>>({});
@@ -236,6 +282,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const tapTimesRef = useRef<number[]>([]);
   const countInTimerRef = useRef<number | null>(null);
   const celebrateTimerRef = useRef<number | null>(null);
+  const previewTimersRef = useRef<number[]>([]);
   const bpmRef = useRef(bpm);
   const drumVolRef = useRef(drumVol);
   const modeRef = useRef(mode);
@@ -253,7 +300,19 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     stepIdxRef.current = stepIdx;
   }, [bpm, drumVol, mode, speedTrainer, exercise, calibration, stepIdx]);
 
+  useEffect(() => {
+    onPracticeActiveChange?.(isRunning || drumsOn || isPreviewing);
+    return () => {
+      onPracticeActiveChange?.(false);
+    };
+  }, [isRunning, drumsOn, isPreviewing, onPracticeActiveChange]);
+
   const tuning = getTuningById(tuningId);
+  const recommendedTuning = getTuningById(exercise.recommendedTuning);
+  const tuningMismatchKey = `${exercise.id}:${tuningId}`;
+  const showTuningMismatch =
+    exercise.recommendedTuning !== tuningId && dismissedTuningKey !== tuningMismatchKey;
+
   const dailyRoutine = getDailyRoutine(progress);
   const visibleExercises =
     filterTrack === 'Todos'
@@ -261,6 +320,18 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       : PRACTICE_EXERCISES.filter((e) => e.track === filterTrack);
   const activePatternOption =
     DRUM_PATTERN_OPTIONS.find((opt) => opt.id === pattern) ?? DRUM_PATTERN_OPTIONS[0];
+
+  const clearPreviewTimers = () => {
+    for (const id of previewTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    previewTimersRef.current = [];
+  };
+
+  const stopPreview = () => {
+    clearPreviewTimers();
+    setIsPreviewing(false);
+  };
 
   const triggerCelebration = (nextBpm?: number) => {
     if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
@@ -271,6 +342,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   };
 
   const stopPractice = () => {
+    stopPreview();
     if (countInTimerRef.current !== null) {
       window.clearTimeout(countInTimerRef.current);
       countInTimerRef.current = null;
@@ -285,6 +357,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   };
 
   const resetRun = () => {
+    stopPreview();
     setStepIdx(0);
     stepIdxRef.current = 0;
     setStepVerdicts({});
@@ -384,6 +457,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   };
 
   const startPractice = async () => {
+    stopPreview();
     await ampEngine.ensureInitialized();
     resetRun();
 
@@ -442,6 +516,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   useEffect(() => {
     return () => {
+      clearPreviewTimers();
       if (countInTimerRef.current !== null) window.clearTimeout(countInTimerRef.current);
       if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
       ampEngine.rhythm.stop();
@@ -542,28 +617,70 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const currentStep: ExerciseStep | undefined = exercise.steps[stepIdx];
   const nextStep: ExerciseStep | undefined = exercise.steps[(stepIdx + 1) % exercise.steps.length];
   const exStats = progress.byExercise[exercise.id];
-  const progressPct = Math.round((Object.keys(stepVerdicts).length / Math.max(1, exercise.steps.length)) * 100);
+  const progressPct = isPreviewing
+    ? Math.round(((stepIdx + 1) / Math.max(1, exercise.steps.length)) * 100)
+    : Math.round((Object.keys(stepVerdicts).length / Math.max(1, exercise.steps.length)) * 100);
 
-  const playDemoSequence = async () => {
+  /**
+   * Animated Guided Preview: walks visually AND audibly through every fret, finger,
+   * string vibration, and right-hand pick stroke through the real stereo speaker cabinet
+   * so beginners see exactly how to play before starting!
+   */
+  const toggleAnimatedPreview = async () => {
+    if (isPreviewing) {
+      stopPreview();
+      return;
+    }
+
+    stopPractice();
     await ampEngine.ensureInitialized();
-    const stepMs = Math.round((60 / bpm) * 1000 * (exercise.steps[0]?.kind === 'chord' ? 1.3 : 0.68));
+    setStepVerdicts({});
+    setLastEvent(null);
+    setStepIdx(0);
+    setIsPreviewing(true);
+
+    const isChordEx = exercise.steps[0]?.kind === 'chord';
+    const stepMs = Math.max(360, Math.round((60 / bpm) * 1000 * (isChordEx ? 1.45 : 0.85)));
     const exTuning = getTuningById(exercise.recommendedTuning);
+    const pickup = exercise.track === 'Nu Metal' ? 'hss-bridge' : 'hss-neck';
+
+    const timers: number[] = [];
+
     exercise.steps.forEach((st, i) => {
-      window.setTimeout(() => {
+      const tid = window.setTimeout(() => {
+        setStepIdx(i);
+        stepIdxRef.current = i;
+        if (st.stringNumber !== undefined && st.fret !== undefined) {
+          setHitEffect({ stringNumber: st.stringNumber, fret: st.fret, key: Date.now() + i });
+        }
+
         if (st.kind === 'chord' && st.chordId) {
           const ch = BEGINNER_CHORDS[st.chordId];
           const midis: number[] = [];
           ch.frets.forEach((f, idx) => {
             if (f !== null) midis.push(fretToMidi(6 - idx, f, exTuning));
           });
-          void ampEngine.playReferenceChord(midis, 0.52, 1.0);
+          void ampEngine.playReferenceChord(midis, 0.68, 1.45, { pickup, strumMs: 28 });
         } else {
-          const dur = st.palmMute ? 0.24 : 0.72;
-          const vel = st.dynamicTarget === 'soft' ? 0.35 : 0.65;
-          void ampEngine.playReferenceNote(st.midi, vel, dur);
+          const dur = st.palmMute ? 0.34 : 0.92;
+          const vel = st.dynamicTarget === 'soft' ? 0.42 : 0.78;
+          void ampEngine.playReferenceNote(st.midi, vel, dur, {
+            palmMute: st.palmMute,
+            pickup,
+          });
         }
       }, i * stepMs);
+      timers.push(tid);
     });
+
+    const endTid = window.setTimeout(() => {
+      setIsPreviewing(false);
+      setStepIdx(0);
+      previewTimersRef.current = [];
+    }, exercise.steps.length * stepMs + 420);
+    timers.push(endTid);
+
+    previewTimersRef.current = timers;
   };
 
   const simulateCurrentTarget = (semitoneOffset = 0) => {
@@ -662,13 +779,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       </aside>
 
       {/* Right Main Animated Practice Stage */}
-      <section className="panel panel-flex" style={{ gap: 9, position: 'relative' }} aria-label="Zona activa de práctica">
-        {/* Clean Header + Celebration Toast + Primary Action */}
+      <section className="panel panel-flex" style={{ gap: 7, position: 'relative' }} aria-label="Zona activa de práctica">
+        {/* Clean Header + Celebration Toast + Preview & Practice Actions */}
         <div className="panel-head" style={{ marginBottom: 0 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h2 className="panel-title">{exercise.title}</h2>
-              <span className="mono">{getTuningById(exercise.recommendedTuning).shortName}</span>
+              <span className="mono">{recommendedTuning.shortName}</span>
               {celebrationMsg && <span className="celebrate-toast">{celebrationMsg}</span>}
             </div>
             <div className="list-sub" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -676,17 +793,32 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+          <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              onClick={() => onOpenChordGuide(currentStep?.chordId)}
+              title="Abrir guía rápida de Acordes y Escalas con sonido (Tecla G)"
+            >
+              <BookOpen size={11} /> Guía
+            </button>
             <button
               type="button"
               className="btn btn-xs btn-ghost"
               onClick={() => onApplyRecommendedRig(exercise.recommendedPresetId, exercise.recommendedTuning)}
               title="Aplica el preset de ampli y afinación ideales para este ejercicio"
             >
-              <Sliders size={11} /> Tono ideal
+              <Sliders size={11} /> Tono
             </button>
-            <button id="btn-exercise-demo" type="button" className="btn btn-xs btn-ghost" onClick={() => void playDemoSequence()}>
-              <Volume2 size={12} /> Demo
+            <button
+              id="btn-exercise-preview"
+              type="button"
+              className={`btn btn-xs ${isPreviewing ? 'btn-inv' : ''}`}
+              onClick={() => void toggleAnimatedPreview()}
+              title="Muestra paso a paso cómo colocar los dedos, trastes y púa antes de practicar"
+            >
+              {isPreviewing ? <Square size={10} fill="currentColor" /> : <Eye size={12} />}
+              <span>{isPreviewing ? 'Detener Preview' : 'Ver Preview'}</span>
             </button>
             <button id="btn-exercise-reset" type="button" className="btn btn-xs btn-ghost" onClick={resetRun} title="Reiniciar pasos">
               <RotateCcw size={11} />
@@ -694,7 +826,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             <button
               id="btn-exercise-start"
               type="button"
-              className={`btn btn-xs ${activeBusy ? 'btn-inv' : 'btn-inv'}`}
+              className="btn btn-xs btn-inv"
               onClick={() => (activeBusy ? stopPractice() : void startPractice())}
             >
               {activeBusy ? <Square size={10} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
@@ -703,6 +835,36 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         </div>
 
+        {/* Smart Tuning Mismatch Alert Banner (1-click opens Guided Tuner in target tuning) */}
+        {showTuningMismatch && (
+          <div id="smart-tuning-alert" className="tuning-alert-bar" role="status">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+              <Gauge size={13} />
+              <span style={{ fontSize: 11.5 }}>
+                Este ejercicio usa <strong>{recommendedTuning.shortName}</strong> y tu guitarra está en{' '}
+                <strong>{tuning.shortName}</strong>.
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+              <button
+                id="btn-smart-tune-now"
+                type="button"
+                className="btn btn-xs btn-inv"
+                onClick={() => onOpenGuidedTuner(exercise.recommendedTuning)}
+              >
+                <Gauge size={11} /> Afinar a {recommendedTuning.shortName}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => setDismissedTuningKey(tuningMismatchKey)}
+              >
+                Continuar igual
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Sleek Transport, Independent 7-Groove Drum Machine & Tap Tempo Row */}
         <div
           style={{
@@ -710,7 +872,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            padding: '5px 10px',
+            padding: '4px 10px',
             background: 'var(--bg-inset)',
             borderRadius: 'var(--r-md)',
             flexWrap: 'wrap',
@@ -832,24 +994,42 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         </div>
 
-        {/* Practice Hero: Current Target Cue + Animated Right-Hand Pick Visualizer */}
-        <div className="practice-hero-strip">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span className="verdict-pill correct">
+        {/* Practice Hero: Step Cue + Left-Hand Finger Map + Right-Hand Pick Visualizer */}
+        <div className="practice-hero-strip" style={{ padding: '6px 10px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              <span className={`verdict-pill ${isPreviewing ? 'close' : 'correct'}`}>
+                {isPreviewing ? '▶ PREVIEW · ' : ''}
                 PASO {stepIdx + 1}/{exercise.steps.length} · {currentStep?.label}
               </span>
               <span className="mono">{currentStep?.hintEs}</span>
+              {isPreviewing && (
+                <button
+                  id="btn-preview-to-practice"
+                  type="button"
+                  className="btn btn-xs btn-inv"
+                  onClick={() => void startPractice()}
+                >
+                  <Play size={10} fill="currentColor" /> ¡Practicar ahora!
+                </button>
+              )}
             </div>
-            <div className="practice-progress-track" aria-label={`Progreso de vuelta: ${progressPct}%`}>
-              <div className="practice-progress-fill" style={{ width: `${Math.max(4, progressPct)}%` }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <LeftHandFingerGuide
+                finger={currentStep?.finger}
+                fret={currentStep?.fret}
+                isChord={currentStep?.kind === 'chord'}
+              />
+              <div className="practice-progress-track" style={{ flex: 1, minWidth: 80 }} aria-label={`Progreso: ${progressPct}%`}>
+                <div className="practice-progress-fill" style={{ width: `${Math.max(4, progressPct)}%` }} />
+              </div>
             </div>
           </div>
 
-          <PickActionBadge step={currentStep} isRunning={isRunning} />
+          <PickActionBadge step={currentStep} isRunning={isRunning || isPreviewing} />
         </div>
 
-        {/* Visual Target Stage (with Animated Count-In Overlay when starting Play-Along) */}
+        {/* Enlarged Realistic Fretboard / Chord Stage (with Count-In Overlay) */}
         <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
           {countInBeat !== null && (
             <div className="countin-overlay" role="status" aria-live="polite">
@@ -864,30 +1044,40 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: '176px minmax(0, 1fr)',
+                gridTemplateColumns: '204px minmax(0, 1fr)',
                 gap: 16,
                 alignItems: 'center',
-                padding: '10px 14px',
+                padding: '10px 16px',
                 background: 'var(--bg-inset)',
                 borderRadius: 'var(--r-md)',
                 flex: 1,
               }}
             >
               <ChordDiagramBwSvg chordId={currentStep.chordId} />
-              <div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div className="section-kicker">ACORDE OBJETIVO</div>
-                <div style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 700, margin: '2px 0 4px' }}>
+                <div style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 700, lineHeight: 1.1 }}>
                   {currentStep.label}
                 </div>
-                <p style={{ margin: '0 0 8px', color: 'var(--fg-secondary)' }}>{currentStep.hintEs}</p>
+                <p style={{ margin: 0, color: 'var(--fg-secondary)', fontSize: 12.5 }}>{currentStep.hintEs}</p>
+                <div className="finger-guide-strip" style={{ marginTop: 2 }}>
+                  {[1, 2, 3, 4].map((n) => (
+                    <span key={n} className="finger-pill">
+                      <strong>{n}</strong> {FINGER_LABELS_ES[n].short}
+                    </span>
+                  ))}
+                  <span className="finger-pill">○ Al aire</span>
+                  <span className="finger-pill">× No tocar</span>
+                </div>
                 {nextStep?.chordId && nextStep.chordId !== currentStep.chordId && (
-                  <span className="mono-strong">Siguiente cambio → {nextStep.label}</span>
+                  <span className="mono-strong" style={{ marginTop: 2 }}>
+                    Siguiente cambio → {nextStep.label}
+                  </span>
                 )}
               </div>
             </div>
           ) : (
             <FretboardSvg
-              compact
               tuningId={exercise.recommendedTuning}
               targetString={currentStep?.stringNumber}
               targetFret={currentStep?.fret}
@@ -915,14 +1105,19 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   #{idx + 1} {st.shortTag ? `· ${st.shortTag}` : ''}
                 </span>
                 <span className="step-main">
-                  {st.kind === 'chord' ? st.chordId?.replace('Drop', '') : `C${st.stringNumber}·T${st.fret}`}
+                  {st.kind === 'chord' ? st.chordId?.replace('Drop', '') : `${st.stringNumber}ª · T${st.fret}`}
                 </span>
                 <span className="step-sub">
                   {v === 'correct' && <Check size={11} />}
                   {v === 'close' && '~'}
                   {v === 'uncertain' && <HelpCircle size={11} />}
                   {v === 'wrong' && <X size={11} />}
-                  {!v && (st.kind === 'chord' ? 'Acorde' : st.finger ? `D${st.finger}` : 'Al aire')}
+                  {!v &&
+                    (st.kind === 'chord'
+                      ? 'Acorde'
+                      : st.fret === 0 || !st.finger
+                        ? 'Al aire'
+                        : `Dedo ${st.finger}`)}
                 </span>
               </div>
             );
@@ -930,7 +1125,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         </div>
 
         {/* Honest Feedback Bar + False-Error Audit Hook */}
-        <div className={`feedback-bar ${lastEvent ? lastEvent.verdict : ''}`}>
+        <div className={`feedback-bar ${lastEvent ? lastEvent.verdict : ''}`} style={{ padding: '6px 10px' }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {lastEvent ? (
@@ -940,8 +1135,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 </>
               ) : (
                 <span className="mono">
-                  Pulsa <strong>Practicar</strong> o <strong>Espacio</strong>. El diapasón muestra la nota actual y un
-                  anticipo punteado (<strong>SIG</strong>) de la siguiente.
+                  Pulsa <strong>Ver Preview</strong> para ver dedos y trastes en acción, o{' '}
+                  <strong>Practicar [Espacio]</strong> para tocarlo tú.
                 </span>
               )}
             </div>

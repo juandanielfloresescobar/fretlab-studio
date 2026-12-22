@@ -93,6 +93,12 @@ export class GuitarAmpEngine {
   private reverbDry: GainNode | null = null;
   private reverbOut: GainNode | null = null;
 
+  private powerAmpSag: DynamicsCompressorNode | null = null;
+  private refBus: GainNode | null = null;
+  private refCabConvolver: ConvolverNode | null = null;
+  private refRoomConvolver: ConvolverNode | null = null;
+  private refRoomWet: GainNode | null = null;
+
   private masterGain: GainNode | null = null;
   private safetyLimiter: DynamicsCompressorNode | null = null;
   private monitorGain: GainNode | null = null;
@@ -260,15 +266,24 @@ export class GuitarAmpEngine {
     this.eqBass.connect(this.eqMid);
     this.eqMid.connect(this.eqTreble);
 
-    // Cabinet IR Simulator
+    // Tube Power-Amp Sag & Cabinet IR Simulator (Stereo Dual-Mic + Room Reflections)
+    this.powerAmpSag = ctx.createDynamicsCompressor();
+    this.powerAmpSag.threshold.value = -16;
+    this.powerAmpSag.knee.value = 18;
+    this.powerAmpSag.ratio.value = 2.6;
+    this.powerAmpSag.attack.value = 0.012;
+    this.powerAmpSag.release.value = 0.14;
+
     this.cabConvolver = ctx.createConvolver();
+    this.cabConvolver.normalize = false;
     this.cabWet = ctx.createGain();
     this.cabDry = ctx.createGain();
     this.cabOut = ctx.createGain();
 
-    this.eqTreble.connect(this.cabConvolver);
+    this.eqTreble.connect(this.powerAmpSag);
+    this.powerAmpSag.connect(this.cabConvolver);
     this.cabConvolver.connect(this.cabWet);
-    this.eqTreble.connect(this.cabDry);
+    this.powerAmpSag.connect(this.cabDry);
     this.cabWet.connect(this.cabOut);
     this.cabDry.connect(this.cabOut);
 
@@ -345,6 +360,22 @@ export class GuitarAmpEngine {
     this.safetyLimiter.connect(this.postFxAnalyser);
     this.safetyLimiter.connect(ctx.destination);
 
+    // Dedicated Stereo Speaker Cabinet + Room Bus for Previews, Chords & Tuner References
+    // (Sounds like a real mic'd studio amp speaker while never feeding preFxAnalyser!)
+    this.refBus = ctx.createGain();
+    this.refBus.gain.value = 1.15;
+    this.refCabConvolver = ctx.createConvolver();
+    this.refCabConvolver.normalize = false;
+    this.refRoomConvolver = ctx.createConvolver();
+    this.refRoomWet = ctx.createGain();
+    this.refRoomWet.gain.value = 0.18;
+
+    this.refBus.connect(this.refCabConvolver);
+    this.refCabConvolver.connect(this.safetyLimiter);
+    this.refCabConvolver.connect(this.refRoomConvolver);
+    this.refRoomConvolver.connect(this.refRoomWet);
+    this.refRoomWet.connect(this.safetyLimiter);
+
     // Attach metronome / drum machine cleanly to safetyLimiter (stays audible even when live guitar monitor is muted)
     this.rhythm.attach(ctx, this.safetyLimiter);
 
@@ -371,7 +402,7 @@ export class GuitarAmpEngine {
       this.recorderNode = null;
     }
 
-    // Pre-generate cabinet IRs + reverb IRs
+    // Pre-generate stereo dual-mic cabinet IRs + studio reverb IRs
     const cabTypes: Exclude<CabinetType, 'bypass'>[] = [
       'tweed-1x12',
       'blues-2x10',
@@ -390,6 +421,12 @@ export class GuitarAmpEngine {
     for (const r of revTypes) {
       this.reverbBuffers.set(r, createReverbIR(ctx, r));
     }
+
+    // Load studio clean Blues 2x10 speaker IR + room ambience onto the Reference/Preview speaker bus
+    const refCabIr = this.cabinetBuffers.get('blues-2x10');
+    const refRoomIr = this.reverbBuffers.get('room');
+    if (refCabIr && this.refCabConvolver) this.refCabConvolver.buffer = refCabIr;
+    if (refRoomIr && this.refRoomConvolver) this.refRoomConvolver.buffer = refRoomIr;
 
     this.initialized = true;
     this.applySettings(this.settings);
@@ -640,21 +677,44 @@ export class GuitarAmpEngine {
   }
 
   /**
-   * Plays clean preview directly to output (bypassing amp distortion & pitch analyzer)
-   * so exercise demo playback never self-triggers note evaluation.
+   * Plays clean preview directly through the Stereo Speaker Cabinet + Room bus
+   * (bypassing amp overdrive & pitch analyzer so previews never self-trigger evaluation).
    */
-  async playReferenceNote(midi: number, velocity = 0.55, durationSec = 1.1): Promise<void> {
+  async playReferenceNote(
+    midi: number,
+    velocity = 0.62,
+    durationSec = 1.25,
+    opts?: { palmMute?: boolean; pickup?: 'hss-neck' | 'hss-bridge' },
+  ): Promise<void> {
     await this.ensureInitialized();
-    if (!this.ctx || !this.safetyLimiter) return;
+    const dest = this.refBus ?? this.safetyLimiter;
+    if (!this.ctx || !dest) return;
     if (this.ctx.state === 'suspended') await this.ctx.resume();
-    playPluckedNote(this.ctx, this.safetyLimiter, midi, { velocity, durationSec });
+    playPluckedNote(this.ctx, dest, midi, {
+      velocity,
+      durationSec,
+      palmMute: opts?.palmMute,
+      pickup: opts?.pickup,
+    });
   }
 
-  async playReferenceChord(midis: number[], velocity = 0.55, durationSec = 1.5): Promise<void> {
+  async playReferenceChord(
+    midis: number[],
+    velocity = 0.62,
+    durationSec = 1.75,
+    opts?: { strumMs?: number; palmMute?: boolean; pickup?: 'hss-neck' | 'hss-bridge' },
+  ): Promise<void> {
     await this.ensureInitialized();
-    if (!this.ctx || !this.safetyLimiter) return;
+    const dest = this.refBus ?? this.safetyLimiter;
+    if (!this.ctx || !dest) return;
     if (this.ctx.state === 'suspended') await this.ctx.resume();
-    playPluckedChord(this.ctx, this.safetyLimiter, midis, { velocity, durationSec });
+    playPluckedChord(this.ctx, dest, midis, {
+      velocity,
+      durationSec,
+      strumMs: opts?.strumMs,
+      palmMute: opts?.palmMute,
+      pickup: opts?.pickup,
+    });
   }
 
   readPitch(tuning: GuitarTuning = GUITAR_TUNINGS[0], noiseFloorDb = -58, a4Hz = 440): PitchReading | null {

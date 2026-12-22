@@ -6,6 +6,7 @@ export interface StudioShortcutHandlers {
   onToggleMetronome: () => void;
   onToggleRecord: () => void;
   onJumpTuner: () => void;
+  onToggleGuide: () => void;
   onToggleTheme: () => void;
   onToggleHelp: () => void;
 }
@@ -56,6 +57,10 @@ export function useKeyboardShortcuts(handlers: StudioShortcutHandlers): void {
         case 't':
           e.preventDefault();
           handlers.onJumpTuner();
+          break;
+        case 'g':
+          e.preventDefault();
+          handlers.onToggleGuide();
           break;
         case 'd':
           e.preventDefault();

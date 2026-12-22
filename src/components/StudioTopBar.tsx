@@ -1,6 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import {
+  BookOpen,
+  Check,
   Circle,
+  Clock,
   Disc3,
   Download,
   FileMusic,
@@ -22,6 +25,7 @@ import {
 } from 'lucide-react';
 import { ampEngine, type AudioDeviceOption, type RecordedTake } from '../audio/ampEngine';
 import type { InputChannelMode } from '../audio/presets';
+import { formatSessionTime } from '../practice/progressStore';
 
 export type StudioTab = 'amp' | 'practice' | 'jam' | 'tabs' | 'audit';
 export type StudioTheme = 'dark' | 'light';
@@ -30,9 +34,15 @@ interface StudioTopBarProps {
   activeTab: StudioTab;
   theme: StudioTheme;
   tunerOpen: boolean;
+  guideOpen: boolean;
+  dailyPracticeSec: number;
+  dailyGoalMin: number;
+  sessionTimerRunning: boolean;
   onSelectTab: (tab: StudioTab) => void;
   onToggleTheme: () => void;
   onToggleTuner: () => void;
+  onToggleGuide: () => void;
+  onToggleSessionTimer: () => void;
   onToggleShortcuts: () => void;
   devices: AudioDeviceOption[];
   selectedDeviceId: string;
@@ -60,9 +70,15 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   activeTab,
   theme,
   tunerOpen,
+  guideOpen,
+  dailyPracticeSec,
+  dailyGoalMin,
+  sessionTimerRunning,
   onSelectTab,
   onToggleTheme,
   onToggleTuner,
+  onToggleGuide,
+  onToggleSessionTimer,
   onToggleShortcuts,
   devices,
   selectedDeviceId,
@@ -219,6 +235,17 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 
         <div className="header-group">
           <button
+            id="btn-open-guide"
+            type="button"
+            className={`btn btn-xs ${guideOpen ? 'btn-inv' : 'btn-ghost'}`}
+            onClick={onToggleGuide}
+            title="Guía rápida de Acordes y Escalas con sonido (Tecla G)"
+          >
+            <BookOpen size={12} />
+            <span>Acordes</span>
+          </button>
+
+          <button
             id="btn-open-tuner"
             type="button"
             className={`btn btn-xs ${tunerOpen ? 'btn-inv' : ''}`}
@@ -286,7 +313,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Behringer Interface, Channel Routing, Monochrome Meter & Active Rig Readout */}
+      {/* Row 2: Behringer Interface, Channel Routing, Session Timer, Monochrome Meter & Active Rig Readout */}
       <div className="header-row">
         <div className="header-group">
           <button
@@ -345,7 +372,34 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
         </div>
 
         <div className="header-group">
-          <span className="mono" style={{ maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {/* Discreet 15-min Daily Session Timer Pill */}
+          {(() => {
+            const goalSec = Math.max(60, dailyGoalMin * 60);
+            const pct = Math.min(100, Math.round((dailyPracticeSec / goalSec) * 100));
+            const goalDone = dailyPracticeSec >= goalSec;
+            return (
+              <button
+                id="btn-session-timer"
+                type="button"
+                className={`session-timer-pill ${goalDone ? 'goal-done' : ''}`}
+                onClick={onToggleSessionTimer}
+                title={
+                  goalDone
+                    ? `¡Meta diaria de ${dailyGoalMin} min alcanzada! Clic para pausar/reanudar contador.`
+                    : `Tiempo tocado hoy (meta ${dailyGoalMin} min). Se activa automático al practicar o clic para iniciar/pausar.`
+                }
+              >
+                {goalDone ? <Check size={11} /> : <Clock size={11} />}
+                {sessionTimerRunning && !goalDone && <span className="led on live-breath" style={{ width: 5, height: 5 }} />}
+                <span>
+                  {formatSessionTime(dailyPracticeSec)}/{dailyGoalMin}m
+                </span>
+                <span className="session-timer-bar" style={{ width: `${pct}%` }} />
+              </button>
+            );
+          })()}
+
+          <span className="mono" style={{ maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             <strong style={{ color: 'var(--fg-primary)' }}>{activePresetName}</strong> · {activeTuningLabel}
           </span>
 
