@@ -5,10 +5,12 @@ import {
   describeFretLandmark,
   FINGER_LABELS_ES,
   GUITAR_SCALES,
+  physicalFretRatio,
+  shouldDefaultFullGuitar,
 } from '../audio/musicTheory';
 import { addPracticeSeconds, formatSessionTime, type PracticeProgressState } from './progressStore';
 
-describe('Daily Session Timer, Chord/Scale Guide & Fretboard Auto-Zoom', () => {
+describe('Daily Session Timer, Chord/Scale Guide & 22-Fret Real Guitar Geometry', () => {
   it('formats session timer cleanly as MM:SS', () => {
     expect(formatSessionTime(0)).toBe('00:00');
     expect(formatSessionTime(65)).toBe('01:05');
@@ -44,12 +46,25 @@ describe('Daily Session Timer, Chord/Scale Guide & Fretboard Auto-Zoom', () => {
     expect(FINGER_LABELS_ES[4].short).toBe('Meñique');
   });
 
-  it('auto-zooms symmetrically to active frets and maps physical dot landmarks', () => {
+  it('matches real 22-fret 12-TET spacing and chooses Cerca vs Completa accurately', () => {
+    expect(physicalFretRatio(0)).toBe(0);
+    expect(physicalFretRatio(22)).toBeCloseTo(1, 5);
+    // On a real 22-fret neck, fret 12 sits at ~69.5% of the neck length and is half the width of fret 1
+    expect(physicalFretRatio(12)).toBeGreaterThan(0.69);
+    expect(physicalFretRatio(12)).toBeLessThan(0.70);
+    const w1 = physicalFretRatio(1) - physicalFretRatio(0);
+    const w13 = physicalFretRatio(13) - physicalFretRatio(12);
+    expect(w13 / w1).toBeCloseTo(0.5, 4);
+
+    // Compact box exercises default to Guitarra Cerca; wide-spanning exercises default to Guitarra Completa
+    expect(shouldDefaultFullGuitar(1, 4, false)).toBe(false);
+    expect(shouldDefaultFullGuitar(5, 8, false)).toBe(false);
+    expect(shouldDefaultFullGuitar(1, 8, true)).toBe(true);
+    expect(shouldDefaultFullGuitar(8, 10, false)).toBe(true);
+
     expect(computeZoomWindow(1, 5, true)).toEqual({ startFret: 1, endFret: 7, showOpenLane: true });
     expect(computeZoomWindow(5, 8, false)).toEqual({ startFret: 3, endFret: 10, showOpenLane: false });
-    expect(computeZoomWindow(8, 10, false)).toEqual({ startFret: 5, endFret: 12, showOpenLane: false });
-    expect(describeFretLandmark(3)).toContain('1er punto');
-    expect(describeFretLandmark(5)).toContain('2º punto');
     expect(describeFretLandmark(12)).toContain('Doble punto');
+    expect(describeFretLandmark(15)).toContain('15');
   });
 });

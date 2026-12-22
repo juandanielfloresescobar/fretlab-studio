@@ -334,6 +334,14 @@ export function evaluateReading(
       };
     }
 
+    const techniqueReason = octaveShieldTriggered
+      ? 'Nota correcta (escudo de 2º armónico evitó falso error en cuerda grave).'
+      : reading.clarity < 0.8
+        ? 'Nota correcta, pero con ligero trasteo — acerca el dedo justo detrás de la varilla derecha del traste.'
+        : roundedCents >= 14
+          ? `Nota correcta, algo tensa (+${roundedCents}¢) — relaja un poco la presión del dedo y evita jalar la cuerda.`
+          : 'Nota limpia y dentro de afinación.';
+
     return {
       timestampMs: now,
       stepIndex: target.stepIndex,
@@ -347,9 +355,7 @@ export function evaluateReading(
       centsOff: roundedCents,
       timingOffsetMs,
       verdict: 'correct',
-      reasonEs: octaveShieldTriggered
-        ? 'Nota correcta (escudo de 2º armónico evitó falso error en cuerda grave).'
-        : 'Nota limpia y dentro de afinación.',
+      reasonEs: techniqueReason,
       octaveShieldTriggered,
     };
   }

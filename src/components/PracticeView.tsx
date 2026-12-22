@@ -1086,6 +1086,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               const maxFret = frettedVals.length > 0 ? Math.max(...frettedVals) : 5;
               return (
                 <FretboardSvg
+                  key={exercise.id}
                   tuningId={exercise.recommendedTuning}
                   targetString={currentStep?.stringNumber}
                   targetFret={currentStep?.fret}

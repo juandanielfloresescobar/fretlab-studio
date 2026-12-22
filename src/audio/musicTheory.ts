@@ -385,9 +385,23 @@ export const GUITAR_SCALES: ScaleDefinition[] = [
   },
 ];
 
+export const TOTAL_GUITAR_FRETS = 22;
+
 /**
- * Translates any fret number (0–12) into the exact physical dot landmark
- * on a real guitar neck that has no printed fret numbers.
+ * Exact 12-TET physical guitar fret distance from nut (0 = nut, 1 = fret 22).
+ * Matches real 25.5" electric guitar neck geometry (rule of 18 / 2^(-n/12)):
+ * Fret 12 sits at ~69.5% of the 22-fret neck, identical to a real 22-fret neck!
+ */
+const FULL_22_SCALE_DENOM = 1 - Math.pow(2, -TOTAL_GUITAR_FRETS / 12);
+
+export function physicalFretRatio(fret: number): number {
+  const clamped = Math.max(0, Math.min(TOTAL_GUITAR_FRETS, fret));
+  return (1 - Math.pow(2, -clamped / 12)) / FULL_22_SCALE_DENOM;
+}
+
+/**
+ * Translates any fret number (0–22) into the exact physical dot landmark
+ * on a real 22-fret guitar neck with no printed fret numbers.
  */
 export function describeFretLandmark(fret: number): string {
   switch (fret) {
@@ -417,23 +431,46 @@ export function describeFretLandmark(fret: number): string {
       return 'Traste 11 (antes del doble punto)';
     case 12:
       return 'Traste 12 (●● Doble punto)';
+    case 15:
+      return 'Traste 15 (● punto 15)';
+    case 17:
+      return 'Traste 17 (● punto 17)';
+    case 19:
+      return 'Traste 19 (● punto 19)';
+    case 21:
+      return 'Traste 21 (● punto 21)';
     default:
       return `Traste ${fret}`;
   }
 }
 
 /**
- * Computes an intuitive 7–9 fret zoom window so active frets appear HUGE and 100% symmetric,
- * always anchored to recognizable guitar dot landmarks (nut or fret 3 / 5).
+ * Returns true when an exercise spans widely across the neck so the full 22-fret
+ * guitar view should activate automatically to show all position jumps cleanly.
+ */
+export function shouldDefaultFullGuitar(
+  focusMinFret?: number,
+  focusMaxFret?: number,
+  includesOpenString = true,
+): boolean {
+  if (focusMinFret === undefined || focusMaxFret === undefined) return true;
+  const effectiveMin = includesOpenString ? 0 : focusMinFret;
+  const span = focusMaxFret - effectiveMin;
+  return span >= 7 || focusMaxFret >= 10;
+}
+
+/**
+ * Computes a close-up camera window over the real 22-fret neck (keeping exact physical
+ * fret proportions) centered on the active exercise frets.
  */
 export function computeZoomWindow(
   focusMinFret?: number,
   focusMaxFret?: number,
   includesOpenString = true,
-  maxFrets = 12,
+  maxFrets = TOTAL_GUITAR_FRETS,
 ): { startFret: number; endFret: number; showOpenLane: boolean } {
   if (focusMinFret === undefined || focusMaxFret === undefined) {
-    return { startFret: 1, endFret: maxFrets, showOpenLane: true };
+    return { startFret: 1, endFret: 8, showOpenLane: true };
   }
 
   if (includesOpenString || focusMinFret <= 4) {
@@ -442,7 +479,7 @@ export function computeZoomWindow(
   }
 
   const start = focusMinFret >= 7 ? 5 : 3;
-  const end = Math.min(maxFrets, Math.max(start + 7, focusMaxFret + 1));
+  const end = Math.min(maxFrets, Math.max(start + 7, focusMaxFret + 2));
   return { startFret: start, endFret: end, showOpenLane: false };
 }
 
