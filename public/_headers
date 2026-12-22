@@ -1,0 +1,24 @@
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: microphone=(self), autoplay=(self)
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/alphatab/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/alphatab/soundfont/*.sf2
+  Content-Type: application/octet-stream
+  Cache-Control: public, max-age=31536000, immutable
+
+/worklets/*
+  Cache-Control: public, max-age=3600
