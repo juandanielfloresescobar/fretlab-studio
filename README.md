@@ -15,10 +15,11 @@ Enfocado en **técnica de púa**, **Blues**, **Nu Metal (Drop D / Drop C# / Drop
 * **5 afinaciones listas**: Estándar (`E`), Drop D (`D`), Drop C# (`C#`), Drop C (`C`) y Eb Blues (`Eb`), con afinador Pre-FX preciso hasta `58 Hz`.
 * **Grabador estéreo WAV 16-bit** en `AudioWorklet` sin pérdida + descarga directa.
 
-### 2. 15 Ejercicios Guiados (Púa · Blues · Nu Metal) + Revisión Anti-Falsos-Errores
-* **5 ejercicios de Púa (mano derecha)**: Púa alterna (`↓ ↑`), Cruce de 6 cuerdas, Salto de cuerdas (*String Skipping*), **Dinámica de púa Suave vs Acento (dB)** y **Control de Palm Mute vs Abierto**.
-* **5 ejercicios de Blues**: Araña cromática `1–2–3–4`, Shuffle Blues 12 compases, Pentatónica Menor de La, Fraseo con Nota Blue y Acordes `E7 → A7 → B7`.
-* **5 ejercicios de Nu Metal**: Power Chords 1 dedo en Drop D, Chug rítmico con Palm Mute, Riff Frigio oscuro (`0–1–0–3–5`), Melodía de Octavas y Arpegio Intro Limpia.
+### 2. 24 Ejercicios Guiados (8 Púa · 8 Blues · 8 Nu Metal) + Animaciones y Revisión Anti-Falsos-Errores
+* **8 ejercicios de Púa (mano derecha)**: Púa alterna (`↓ ↑`), Cruce de 6 cuerdas, Doble golpe por cuerda, Salto de cuerdas, **Dinámica Suave vs Acento (dB)**, **Palm Mute vs Abierto**, Galope de púa (`↓ ↑ ↓`) y Púa cruzada en arpegio.
+* **8 ejercicios de Blues**: Araña `1–2–3–4`, Pentatónica abierta de Mi, Shuffle 12 compases, Acordes `E7 → A7 → B7`, Pentatónica de La Pos. 1, B.B. Box en cuerdas agudas, Lick con Nota Blue y Turnaround clásico.
+* **8 ejercicios de Nu Metal**: Power Chords 1 dedo en Drop D, Intro limpia con Chorus, Chug Palm Mute Drop D, Riff Frigio oscuro (`0–1–0–3–5`), **Groove pesado en Drop C**, Síncopa Stop-Chug, Octavas 2000s y Pedal Tone agresivo.
+* **Animaciones musicales en vivo**: vista previa punteada de la siguiente nota (`SIG`), vibración de cuerda y onda expansiva al acertar, indicador animado de mano derecha (`↓ / ↑ / PM / Acento`), cuenta regresiva `1·2·3·4` y celebración al completar vueltas limpias.
 * **Rutina diaria guiada (3 pasos)** e historial persistente de **BPM récord, vueltas limpias y racha diaria**.
 * **Motor Anti-Falsos-Errores**: veredicto honesto en 4 estados (`✓`, `~`, `?` sin penalizar, `✕`), escudo de 2º armónico hasta Drop C, guarda anti-cola-de-sustain, calibrador de ruido base de 3 segundos y tabla auditable con botón **"Fue un falso error"** que genera ajustes en 1 clic.
 

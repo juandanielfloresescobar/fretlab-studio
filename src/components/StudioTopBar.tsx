@@ -334,8 +334,8 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
           </span>
 
           <div className="meter-box" title="Arriba: Entrada Pre-FX · Abajo: Salida Ampli">
-            <span className={`led ${isConnected ? 'on' : ''}`} />
-            <canvas ref={meterCanvasRef} width={92} height={14} className="meter-canvas" />
+            <span className={`led ${isConnected ? 'on live-breath' : ''}`} />
+            <canvas ref={meterCanvasRef} width={86} height={12} className="meter-canvas" />
             <span ref={clipTagRef} className="clip-tag">
               CLIP
             </span>

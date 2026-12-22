@@ -282,65 +282,67 @@ export const App: React.FC = () => {
       />
 
       <main className="studio-main">
-        {activeTab === 'amp' && (
-          <AmpRackView
-            theme={theme}
-            activeBank={activeBank}
-            onSelectBank={setActiveBank}
-            settings={ampSettings}
-            customPresets={customPresets}
-            noiseFloorDb={calibration.noiseFloorDb}
-            tuningId={tuningId}
-            takes={takes}
-            onTuningChange={setTuningId}
-            onChangeSettings={handleUpdateSettings}
-            onApplyPreset={handleApplyPreset}
-            onSaveCustomPreset={(name) => setCustomPresets(saveCustomPreset(name, ampSettings))}
-            onDeleteCustomPreset={(id) => setCustomPresets(deleteCustomPreset(id))}
-          />
-        )}
+        <div key={activeTab} className="view-animate">
+          {activeTab === 'amp' && (
+            <AmpRackView
+              theme={theme}
+              activeBank={activeBank}
+              onSelectBank={setActiveBank}
+              settings={ampSettings}
+              customPresets={customPresets}
+              noiseFloorDb={calibration.noiseFloorDb}
+              tuningId={tuningId}
+              takes={takes}
+              onTuningChange={setTuningId}
+              onChangeSettings={handleUpdateSettings}
+              onApplyPreset={handleApplyPreset}
+              onSaveCustomPreset={(name) => setCustomPresets(saveCustomPreset(name, ampSettings))}
+              onDeleteCustomPreset={(id) => setCustomPresets(deleteCustomPreset(id))}
+            />
+          )}
 
-        {activeTab === 'practice' && (
-          <PracticeView
-            calibration={calibration}
-            tuningId={tuningId}
-            progress={progress}
-            onRecordCleanPass={handleRecordCleanPass}
-            onApplyRecommendedRig={handleApplyRecommendedRig}
-            onRecordAuditEvent={handleRecordAuditEvent}
-            onFlagFalseError={(id) =>
-              setAuditEvents((prev) => prev.map((ev) => (ev.id === id ? { ...ev, flaggedFalseError: true } : ev)))
-            }
-            onOpenAuditTab={() => setActiveTab('audit')}
-          />
-        )}
+          {activeTab === 'practice' && (
+            <PracticeView
+              calibration={calibration}
+              tuningId={tuningId}
+              progress={progress}
+              onRecordCleanPass={handleRecordCleanPass}
+              onApplyRecommendedRig={handleApplyRecommendedRig}
+              onRecordAuditEvent={handleRecordAuditEvent}
+              onFlagFalseError={(id) =>
+                setAuditEvents((prev) => prev.map((ev) => (ev.id === id ? { ...ev, flaggedFalseError: true } : ev)))
+              }
+              onOpenAuditTab={() => setActiveTab('audit')}
+            />
+          )}
 
-        {activeTab === 'jam' && (
-          <JamLooperView
-            noiseFloorDb={calibration.noiseFloorDb}
-            tuningId={tuningId}
-            onApplyRecommendedRig={handleApplyRecommendedRig}
-          />
-        )}
+          {activeTab === 'jam' && (
+            <JamLooperView
+              noiseFloorDb={calibration.noiseFloorDb}
+              tuningId={tuningId}
+              onApplyRecommendedRig={handleApplyRecommendedRig}
+            />
+          )}
 
-        {activeTab === 'tabs' && (
-          <TabsPlayerView noiseFloorDb={calibration.noiseFloorDb} tuningId={tuningId} />
-        )}
+          {activeTab === 'tabs' && (
+            <TabsPlayerView noiseFloorDb={calibration.noiseFloorDb} tuningId={tuningId} />
+          )}
 
-        {activeTab === 'audit' && (
-          <FalseErrorAuditView
-            calibration={calibration}
-            events={auditEvents}
-            onChangeCalibration={handleChangeCalibration}
-            onSyncNoiseGateDb={(db) => handleUpdateSettings({ ...ampSettings, gateThresholdDb: db, gateEnabled: true })}
-            onToggleFlagFalseError={(id) =>
-              setAuditEvents((prev) =>
-                prev.map((ev) => (ev.id === id ? { ...ev, flaggedFalseError: !ev.flaggedFalseError } : ev)),
-              )
-            }
-            onClearEvents={() => setAuditEvents([])}
-          />
-        )}
+          {activeTab === 'audit' && (
+            <FalseErrorAuditView
+              calibration={calibration}
+              events={auditEvents}
+              onChangeCalibration={handleChangeCalibration}
+              onSyncNoiseGateDb={(db) => handleUpdateSettings({ ...ampSettings, gateThresholdDb: db, gateEnabled: true })}
+              onToggleFlagFalseError={(id) =>
+                setAuditEvents((prev) =>
+                  prev.map((ev) => (ev.id === id ? { ...ev, flaggedFalseError: !ev.flaggedFalseError } : ev)),
+                )
+              }
+              onClearEvents={() => setAuditEvents([])}
+            />
+          )}
+        </div>
       </main>
 
       <footer className="studio-footer">

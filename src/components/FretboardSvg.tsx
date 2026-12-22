@@ -1,13 +1,24 @@
 import React from 'react';
 import { fretToMidi, getTuningById, midiToNoteInfo } from '../audio/musicTheory';
 
+export interface FretHitEffect {
+  stringNumber: number;
+  fret: number;
+  key: number;
+}
+
 interface FretboardSvgProps {
   fretsCount?: number;
   tuningId?: string;
   targetString?: number;
   targetFret?: number;
   targetFinger?: number;
-  scalePitchClasses?: number[]; // highlight full improvisation scale (Jam Looper)
+  /** Preview of the upcoming step so beginners can prepare fingers 1 note ahead */
+  nextString?: number;
+  nextFret?: number;
+  /** Triggers confirmation ripple + string vibration when a note is played cleanly */
+  hitEffect?: FretHitEffect | null;
+  scalePitchClasses?: number[];
   rootPitchClass?: number;
   detectedMidi?: number;
   compact?: boolean;
@@ -23,6 +34,9 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
   targetString,
   targetFret,
   targetFinger,
+  nextString,
+  nextFret,
+  hitEffect,
   scalePitchClasses,
   rootPitchClass,
   detectedMidi,
@@ -32,7 +46,7 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
 }) => {
   const tuning = getTuningById(tuningId);
   const width = 760;
-  const height = compact ? 138 : 158;
+  const height = compact ? 136 : 156;
   const leftPad = 56;
   const nutX = leftPad + 24;
   const rightPad = 12;
@@ -44,17 +58,25 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
   const stringGap = (height - topPad - bottomPad) / 5;
 
   const fretCenterX = (fret: number) => (fret === 0 ? leftPad + 10 : nutX + (fret - 0.5) * fretW);
+  const stringY = (stringNumber: number) => topPad + (stringNumber - 1) * stringGap;
 
-  // Ordered from string 1 (top) to string 6 (bottom)
   const orderedStrings = [...tuning.strings].sort((a, b) => a.stringNumber - b.stringNumber);
 
+  const showNextGuide =
+    nextString !== undefined &&
+    nextFret !== undefined &&
+    (nextString !== targetString || nextFret !== targetFret);
+
   return (
-    <div className="fretboard-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1 }}>
+    <div
+      className="fretboard-wrap"
+      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, minHeight: 0 }}
+    >
       <svg
         viewBox={`0 0 ${width} ${height}`}
         width="100%"
         preserveAspectRatio="xMidYMid meet"
-        style={{ display: 'block', width: '100%', height: 'auto', maxHeight: compact ? 170 : 185 }}
+        style={{ display: 'block', width: '100%', height: '100%', maxHeight: compact ? 204 : 220 }}
         aria-label="Diapasón monocromático interactivo"
       >
         <defs>
@@ -69,22 +91,22 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
           y={topPad - 7}
           width={usableW}
           height={height - topPad - bottomPad + 14}
-          rx="3"
+          rx="5"
           fill="url(#bw-board)"
           stroke="var(--border-hair)"
         />
 
-        {/* Bone / Steel Nut */}
+        {/* Nut */}
         <rect
           x={nutX - 4}
           y={topPad - 8}
           width={5}
           height={height - topPad - bottomPad + 16}
-          rx="1"
+          rx="1.5"
           fill="var(--fg-primary)"
         />
 
-        {/* Frets & Monochrome Inlays */}
+        {/* Frets & Inlays */}
         {Array.from({ length: fretsCount }, (_, i) => i + 1).map((fret) => {
           const x = nutX + fret * fretW;
           const cx = fretCenterX(fret);
@@ -97,15 +119,15 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                 x2={x}
                 y2={height - bottomPad + 7}
                 stroke="var(--fret-wire)"
-                strokeWidth="1.6"
+                strokeWidth="1.4"
               />
               {INLAY_FRETS.has(fret) && fret !== 12 && (
-                <circle cx={cx} cy={midY} r="3.6" fill="var(--fret-inlay)" />
+                <circle cx={cx} cy={midY} r="3.4" fill="var(--fret-inlay)" />
               )}
               {fret === 12 && (
                 <>
-                  <circle cx={cx} cy={topPad + 1.5 * stringGap} r="3.4" fill="var(--fret-inlay)" />
-                  <circle cx={cx} cy={topPad + 3.5 * stringGap} r="3.4" fill="var(--fret-inlay)" />
+                  <circle cx={cx} cy={topPad + 1.5 * stringGap} r="3.2" fill="var(--fret-inlay)" />
+                  <circle cx={cx} cy={topPad + 3.5 * stringGap} r="3.2" fill="var(--fret-inlay)" />
                 </>
               )}
               <text
@@ -133,10 +155,11 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
           0
         </text>
 
-        {/* Strings 1..6 */}
+        {/* Strings 1..6 with micro-vibration on confirmed hit */}
         {orderedStrings.map((str, idx) => {
           const y = topPad + idx * stringGap;
-          const thickness = 1.0 + idx * 0.36;
+          const thickness = 0.95 + idx * 0.34;
+          const isVibrating = hitEffect?.stringNumber === str.stringNumber;
           return (
             <g key={str.stringNumber}>
               <text
@@ -150,12 +173,14 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                 {str.stringNumber}ª {str.name.replace(/\d/, '')}
               </text>
               <line
+                key={isVibrating ? `vib-${hitEffect?.key}` : 'static'}
+                className={isVibrating ? 'fret-string-vibrating' : undefined}
                 x1={nutX - 3}
                 y1={y}
                 x2={width - rightPad}
                 y2={y}
                 stroke="var(--fret-string)"
-                strokeWidth={thickness}
+                strokeWidth={isVibrating ? thickness + 0.6 : thickness}
               />
 
               {Array.from({ length: fretsCount + 1 }, (_, fret) => {
@@ -186,10 +211,10 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                       <circle
                         cx={cx}
                         cy={y}
-                        r={isRoot ? 8.2 : 6.2}
+                        r={isRoot ? 8 : 5.8}
                         fill={isRoot ? 'var(--inv-bg)' : 'var(--bg-surface)'}
                         stroke="var(--fg-primary)"
-                        strokeWidth={isRoot ? 2 : 1.3}
+                        strokeWidth={isRoot ? 1.8 : 1.2}
                       />
                     )}
                     {inScale && isRoot && !isTarget && (
@@ -210,10 +235,10 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                       <circle
                         cx={cx}
                         cy={y}
-                        r="10"
+                        r="9.5"
                         fill="none"
                         stroke="var(--fg-primary)"
-                        strokeWidth="2"
+                        strokeWidth="1.6"
                         strokeDasharray="3 2"
                         pointerEvents="none"
                       />
@@ -225,15 +250,73 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
           );
         })}
 
-        {/* Highlighted Target Note */}
+        {/* Upcoming Next-Note Ghost Preview + Trajectory Guide */}
+        {showNextGuide && targetString !== undefined && targetFret !== undefined && (
+          <g pointerEvents="none" opacity="0.55">
+            <line
+              x1={fretCenterX(targetFret)}
+              y1={stringY(targetString)}
+              x2={fretCenterX(nextFret!)}
+              y2={stringY(nextString!)}
+              stroke="var(--fg-secondary)"
+              strokeWidth="1.2"
+              strokeDasharray="4 3"
+            />
+            <circle
+              cx={fretCenterX(nextFret!)}
+              cy={stringY(nextString!)}
+              r="8.5"
+              fill="var(--bg-surface)"
+              stroke="var(--fg-primary)"
+              strokeWidth="1.3"
+              strokeDasharray="3 2"
+            />
+            <text
+              x={fretCenterX(nextFret!)}
+              y={stringY(nextString!) + 3}
+              textAnchor="middle"
+              fill="var(--fg-secondary)"
+              fontSize="8"
+              fontWeight="600"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              SIG
+            </text>
+          </g>
+        )}
+
+        {/* Confirmed Hit Expanding Ripple */}
+        {hitEffect && (
+          <circle
+            key={`ripple-${hitEffect.key}`}
+            className="fret-confirm-ripple"
+            cx={fretCenterX(hitEffect.fret)}
+            cy={stringY(hitEffect.stringNumber)}
+            r="12"
+            fill="none"
+            stroke="var(--fg-primary)"
+            strokeWidth="2"
+            pointerEvents="none"
+          />
+        )}
+
+        {/* Active Target Note with Breathing Focus Ring */}
         {targetString !== undefined && targetFret !== undefined && (() => {
-          const idx = targetString - 1;
-          const y = topPad + idx * stringGap;
+          const y = stringY(targetString);
           const cx = fretCenterX(targetFret);
           const midi = fretToMidi(targetString, targetFret, tuning);
           const info = midiToNoteInfo(midi);
           return (
             <g pointerEvents="none">
+              <circle
+                className="fret-target-ring"
+                cx={cx}
+                cy={y}
+                r="12"
+                fill="none"
+                stroke="var(--fg-primary)"
+                strokeWidth="1.5"
+              />
               <circle cx={cx} cy={y} r="11" fill="var(--inv-bg)" stroke="var(--bg-canvas)" strokeWidth="2" />
               <text
                 x={cx}
