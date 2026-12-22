@@ -1,5 +1,5 @@
 export interface TuningString {
-  stringNumber: number; // 6 = low E, 1 = high e
+  stringNumber: number; // 6 = thickest, 1 = thinnest
   name: string;
   labelEs: string;
   midi: number;
@@ -9,7 +9,8 @@ export interface TuningString {
 export interface GuitarTuning {
   id: string;
   name: string;
-  strings: TuningString[]; // ordered from 6 (thickest) to 1 (thinnest)
+  shortName: string;
+  strings: TuningString[]; // ordered from 6 to 1
 }
 
 export interface ChordDefinition {
@@ -85,8 +86,9 @@ export const GUITAR_TUNINGS: GuitarTuning[] = [
   {
     id: 'standard',
     name: 'Estándar (E A D G B E)',
+    shortName: 'Estándar (E)',
     strings: [
-      makeString(6, 40), // E2
+      makeString(6, 40), // E2 (82.4 Hz)
       makeString(5, 45), // A2
       makeString(4, 50), // D3
       makeString(3, 55), // G3
@@ -97,20 +99,48 @@ export const GUITAR_TUNINGS: GuitarTuning[] = [
   {
     id: 'drop-d',
     name: 'Drop D (D A D G B E)',
+    shortName: 'Drop D',
     strings: [
-      makeString(6, 38), // D2
-      makeString(5, 45), // A2
-      makeString(4, 50), // D3
-      makeString(3, 55), // G3
-      makeString(2, 59), // B3
-      makeString(1, 64), // E4
+      makeString(6, 38), // D2 (73.4 Hz)
+      makeString(5, 45),
+      makeString(4, 50),
+      makeString(3, 55),
+      makeString(2, 59),
+      makeString(1, 64),
+    ],
+  },
+  {
+    id: 'drop-c-sharp',
+    name: 'Drop C# (C# G# C# F# A# D#)',
+    shortName: 'Drop C#',
+    strings: [
+      makeString(6, 37), // C#2 (69.3 Hz)
+      makeString(5, 44),
+      makeString(4, 49),
+      makeString(3, 54),
+      makeString(2, 58),
+      makeString(1, 63),
+    ],
+  },
+  {
+    id: 'drop-c',
+    name: 'Drop C (C G C F A D)',
+    shortName: 'Drop C',
+    strings: [
+      makeString(6, 36), // C2 (65.4 Hz)
+      makeString(5, 43),
+      makeString(4, 48),
+      makeString(3, 53),
+      makeString(2, 57),
+      makeString(1, 62),
     ],
   },
   {
     id: 'half-step-down',
-    name: 'Medio tono abajo (Eb)',
+    name: 'Eb Blues (Eb Ab Db Gb Bb Eb)',
+    shortName: 'Eb Blues',
     strings: [
-      makeString(6, 39),
+      makeString(6, 39), // Eb2
       makeString(5, 44),
       makeString(4, 49),
       makeString(3, 54),
@@ -120,18 +150,13 @@ export const GUITAR_TUNINGS: GuitarTuning[] = [
   },
 ];
 
-export const STANDARD_STRING_MIDIS: Record<number, number> = {
-  6: 40,
-  5: 45,
-  4: 50,
-  3: 55,
-  2: 59,
-  1: 64,
-};
+export function getTuningById(id: string): GuitarTuning {
+  return GUITAR_TUNINGS.find((t) => t.id === id) ?? GUITAR_TUNINGS[0];
+}
 
 export function fretToMidi(stringNumber: number, fret: number, tuning = GUITAR_TUNINGS[0]): number {
   const str = tuning.strings.find((s) => s.stringNumber === stringNumber);
-  const openMidi = str ? str.midi : STANDARD_STRING_MIDIS[stringNumber] ?? 40;
+  const openMidi = str ? str.midi : 40;
   return openMidi + fret;
 }
 
@@ -144,7 +169,7 @@ export const BEGINNER_CHORDS: Record<string, ChordDefinition> = {
     fingers: [null, 2, 3, null, null, null],
     pitchClasses: [4, 7, 11],
     rootPitchClass: 4,
-    tipEs: 'Usa dedos 2 (medio) y 3 (anular) en el traste 2; rasguea las 6 cuerdas.',
+    tipEs: 'Dedos 2 y 3 en el traste 2; rasguea las 6 cuerdas.',
   },
   Am: {
     id: 'Am',
@@ -154,7 +179,7 @@ export const BEGINNER_CHORDS: Record<string, ChordDefinition> = {
     fingers: [null, null, 2, 3, 1, null],
     pitchClasses: [9, 0, 4],
     rootPitchClass: 9,
-    tipEs: 'Evita la 6ª cuerda. Arquea el dedo 1 para que la 1ª cuerda suene libre.',
+    tipEs: 'Rasguea desde la 5ª cuerda dejando la 1ª cuerda libre.',
   },
   C: {
     id: 'C',
@@ -164,7 +189,7 @@ export const BEGINNER_CHORDS: Record<string, ChordDefinition> = {
     fingers: [null, 3, 2, null, 1, null],
     pitchClasses: [0, 4, 7],
     rootPitchClass: 0,
-    tipEs: 'Rasguea desde la 5ª cuerda. Mantén el pulgar detrás del mástil para estirar limpio.',
+    tipEs: 'Rasguea desde la 5ª cuerda. Pulgar detrás del mástil.',
   },
   G: {
     id: 'G',
@@ -174,7 +199,7 @@ export const BEGINNER_CHORDS: Record<string, ChordDefinition> = {
     fingers: [2, 1, null, null, null, 3],
     pitchClasses: [7, 11, 2],
     rootPitchClass: 7,
-    tipEs: 'Apoya bien las puntas de los dedos para no apagar las cuerdas 4, 3 y 2.',
+    tipEs: 'Arquea las puntas para no apagar cuerdas 4, 3 y 2.',
   },
   D: {
     id: 'D',
@@ -184,26 +209,66 @@ export const BEGINNER_CHORDS: Record<string, ChordDefinition> = {
     fingers: [null, null, null, 1, 3, 2],
     pitchClasses: [2, 6, 9],
     rootPitchClass: 2,
-    tipEs: 'Rasguea solo de la 4ª cuerda hacia abajo. Forma un pequeño triángulo.',
+    tipEs: 'Rasguea desde la 4ª cuerda hacia abajo.',
   },
-  E: {
-    id: 'E',
-    symbol: 'E',
-    nameEs: 'Mi mayor',
-    frets: [0, 2, 2, 1, 0, 0],
-    fingers: [null, 2, 3, 1, null, null],
-    pitchClasses: [4, 8, 11],
+  E7: {
+    id: 'E7',
+    symbol: 'E7',
+    nameEs: 'Mi séptima (Blues)',
+    frets: [0, 2, 0, 1, 0, 0],
+    fingers: [null, 2, null, 1, null, null],
+    pitchClasses: [4, 8, 11, 2],
     rootPitchClass: 4,
-    tipEs: 'Igual que Mi menor, solo agrega el dedo 1 en el traste 1 de la 3ª cuerda.',
+    tipEs: 'Acorde esencial de Blues: solo 2 dedos, rasguea las 6 cuerdas.',
   },
-  A: {
-    id: 'A',
-    symbol: 'A',
-    nameEs: 'La mayor',
-    frets: [null, 0, 2, 2, 2, 0],
-    fingers: [null, null, 1, 2, 3, null],
-    pitchClasses: [9, 1, 4],
+  A7: {
+    id: 'A7',
+    symbol: 'A7',
+    nameEs: 'La séptima (Blues)',
+    frets: [null, 0, 2, 0, 2, 0],
+    fingers: [null, null, 2, null, 3, null],
+    pitchClasses: [9, 1, 4, 7],
     rootPitchClass: 9,
-    tipEs: 'Junta dedos 1, 2 y 3 pegados al traste 2; rasguea desde la 5ª cuerda.',
+    tipEs: 'Deja sonar al aire la 3ª cuerda (Sol) para el color Blues.',
+  },
+  B7: {
+    id: 'B7',
+    symbol: 'B7',
+    nameEs: 'Si séptima (Blues)',
+    frets: [null, 2, 1, 2, 0, 2],
+    fingers: [null, 2, 1, 3, null, 4],
+    pitchClasses: [11, 3, 6, 9],
+    rootPitchClass: 11,
+    tipEs: 'Cierre de los 12 compases en Mi. Evita la 6ª cuerda.',
+  },
+  D5Drop: {
+    id: 'D5Drop',
+    symbol: 'D5 (Drop D)',
+    nameEs: 'Power Chord Re (Drop D)',
+    frets: [0, 0, 0, null, null, null],
+    fingers: [null, null, null, null, null, null],
+    pitchClasses: [2, 9],
+    rootPitchClass: 2,
+    tipEs: 'En Drop D, las 3 cuerdas graves al aire ya forman un D5 pesado.',
+  },
+  F5Drop: {
+    id: 'F5Drop',
+    symbol: 'F5 (Drop D)',
+    nameEs: 'Power Chord Fa (Drop D)',
+    frets: [3, 3, 3, null, null, null],
+    fingers: [1, 1, 1, null, null, null],
+    pitchClasses: [5, 0],
+    rootPitchClass: 5,
+    tipEs: 'Cejilla con un solo dedo (índice) en el traste 3 sobre cuerdas 6, 5 y 4.',
+  },
+  G5Drop: {
+    id: 'G5Drop',
+    symbol: 'G5 (Drop D)',
+    nameEs: 'Power Chord Sol (Drop D)',
+    frets: [5, 5, 5, null, null, null],
+    fingers: [1, 1, 1, null, null, null],
+    pitchClasses: [7, 2],
+    rootPitchClass: 7,
+    tipEs: 'Desliza el mismo dedo plano al traste 5 (cuerdas 6, 5 y 4).',
   },
 };

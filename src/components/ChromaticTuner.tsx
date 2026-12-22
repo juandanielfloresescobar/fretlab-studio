@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import { ampEngine } from '../audio/ampEngine';
-import { GUITAR_TUNINGS } from '../audio/musicTheory';
+import { getTuningById, GUITAR_TUNINGS } from '../audio/musicTheory';
 
 interface ChromaticTunerProps {
   noiseFloorDb: number;
@@ -9,34 +9,21 @@ interface ChromaticTunerProps {
   onTuningChange: (id: string) => void;
 }
 
-/**
- * Real-time chromatic guitar tuner running off the clean Pre-FX tap.
- * Updates smoothly via requestAnimationFrame to keep UI at 60fps without React thrashing.
- */
 export const ChromaticTuner: React.FC<ChromaticTunerProps> = ({
   noiseFloorDb,
   tuningId,
   onTuningChange,
 }) => {
-  const tuning = GUITAR_TUNINGS.find((t) => t.id === tuningId) ?? GUITAR_TUNINGS[0];
-  const [display, setDisplay] = useState<{
-    note: string;
-    noteEs: string;
-    freq: number;
-    cents: number;
-    clarity: number;
-    activeString: number | null;
-    inTune: boolean;
-    hint: string;
-  }>({
+  const tuning = getTuningById(tuningId);
+  const [display, setDisplay] = useState({
     note: '--',
     noteEs: 'Toca una cuerda',
     freq: 0,
     cents: 0,
     clarity: 0,
-    activeString: null,
+    activeString: null as number | null,
     inTune: false,
-    hint: 'Conecta tu Behringer o pulsa una cuerda abajo para referencia',
+    hint: 'Pulsa una clavija abajo para oír referencia',
   });
 
   const needleRef = useRef<HTMLDivElement | null>(null);
@@ -44,39 +31,31 @@ export const ChromaticTuner: React.FC<ChromaticTunerProps> = ({
 
   useEffect(() => {
     let rafId = 0;
-    let lastUiUpdate = 0;
+    let lastUi = 0;
 
     const tick = (ts: number) => {
       const reading = ampEngine.readPitch(tuning, noiseFloorDb);
-
-      if (reading && reading.hasSignal && reading.frequency > 0 && reading.clarity >= 0.65) {
+      if (reading && reading.hasSignal && reading.frequency > 0 && reading.clarity >= 0.62) {
         const targetCents = reading.closestString
           ? Math.max(-50, Math.min(50, reading.closestString.centsFromString))
           : Math.max(-50, Math.min(50, reading.cents));
 
         smoothedCentsRef.current = smoothedCentsRef.current * 0.72 + targetCents * 0.28;
         const pct = 50 + (smoothedCentsRef.current / 50) * 46;
-
         if (needleRef.current) {
           needleRef.current.style.left = `${Math.max(4, Math.min(96, pct))}%`;
-          needleRef.current.style.background =
-            Math.abs(smoothedCentsRef.current) <= 7
-              ? '#2fd08a'
-              : Math.abs(smoothedCentsRef.current) <= 18
-                ? '#e69536'
-                : '#ec5d5d';
+          needleRef.current.style.width = Math.abs(smoothedCentsRef.current) <= 7 ? '7px' : '3px';
         }
 
-        if (ts - lastUiUpdate > 65) {
-          lastUiUpdate = ts;
+        if (ts - lastUi > 65) {
+          lastUi = ts;
           const rounded = Math.round(reading.closestString ? reading.closestString.centsFromString : reading.cents);
-          const absC = Math.abs(rounded);
-          const inTune = absC <= 7;
+          const inTune = Math.abs(rounded) <= 7;
           const hint = inTune
-            ? '¡Cuerda afinada!'
+            ? '✓ AFINADA'
             : rounded < 0
-              ? `Un poco grave (${rounded}¢) — aprieta suavemente la clavija ↑`
-              : `Un poco aguda (+${rounded}¢) — afloja suavemente la clavija ↓`;
+              ? `GRAVE (${rounded}¢) · APRIETA ↑`
+              : `AGUDA (+${rounded}¢) · AFLOJA ↓`;
 
           setDisplay({
             note: `${reading.noteName}${reading.octave}`,
@@ -89,24 +68,24 @@ export const ChromaticTuner: React.FC<ChromaticTunerProps> = ({
             hint,
           });
         }
-      } else if (ts - lastUiUpdate > 240) {
-        lastUiUpdate = ts;
+      } else if (ts - lastUi > 240) {
+        lastUi = ts;
         if (needleRef.current) {
           needleRef.current.style.left = '50%';
-          needleRef.current.style.background = '#555d6b';
+          needleRef.current.style.width = '3px';
         }
         setDisplay((prev) =>
           prev.note === '--'
             ? prev
             : {
                 note: '--',
-                noteEs: 'Esperando cuerda',
+                noteEs: 'En espera',
                 freq: 0,
                 cents: 0,
                 clarity: 0,
                 activeString: null,
                 inTune: false,
-                hint: 'Toca una cuerda al aire o pulsa una clavija para escuchar referencia',
+                hint: 'Pulsa una clavija para referencia',
               },
         );
       }
@@ -119,51 +98,39 @@ export const ChromaticTuner: React.FC<ChromaticTunerProps> = ({
   }, [tuning, noiseFloorDb]);
 
   return (
-    <section className="chassis-panel" aria-label="Afinador cromático">
-      <div className="panel-header" style={{ marginBottom: 10 }}>
-        <div>
-          <h2 className="panel-title">Afinador Pre-FX</h2>
-          <p className="panel-subtitle">Lee la señal limpia antes de distorsión y reverb</p>
-        </div>
+    <section className="panel panel-flex" aria-label="Afinador cromático Pre-FX">
+      <div className="panel-head">
+        <h2 className="panel-title">Afinador Pre-FX</h2>
         <select
           id="tuner-tuning-select"
           className="io-select"
-          style={{ maxWidth: 210 }}
+          style={{ maxWidth: 165 }}
           value={tuning.id}
           onChange={(e) => onTuningChange(e.target.value)}
           aria-label="Seleccionar afinación"
         >
           {GUITAR_TUNINGS.map((t) => (
             <option key={t.id} value={t.id}>
-              {t.name}
+              {t.shortName}
             </option>
           ))}
         </select>
       </div>
 
-      <div className="tuner-screen">
-        <div className="tuner-note-row">
-          <span
-            className="tuner-note-big"
-            style={{
-              color: display.inTune ? 'var(--emerald)' : display.note === '--' ? 'var(--text-muted)' : 'var(--text-primary)',
-            }}
-          >
-            {display.note}
-          </span>
-          <span className="tuner-note-es">{display.noteEs}</span>
+      <div className="tuner-box">
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: 8 }}>
+          <span className="tuner-note">{display.note}</span>
+          <span className="mono">{display.noteEs}</span>
         </div>
 
         <div className="tuner-gauge" aria-hidden="true">
-          <div className="tuner-center-zone" />
+          <div className="tuner-center" />
           <div ref={needleRef} className="tuner-needle" />
         </div>
 
         <div
-          className="tuner-hint"
-          style={{
-            color: display.inTune ? 'var(--emerald)' : display.freq > 0 ? 'var(--amber-bright)' : 'var(--text-secondary)',
-          }}
+          className={display.inTune ? 'verdict-pill correct' : 'mono-strong'}
+          style={{ minHeight: 20 }}
         >
           {display.hint}
         </div>
@@ -172,22 +139,20 @@ export const ChromaticTuner: React.FC<ChromaticTunerProps> = ({
           style={{
             display: 'flex',
             justifyContent: 'space-between',
-            marginTop: 8,
-            paddingTop: 8,
-            borderTop: '1px solid var(--border-subtle)',
+            marginTop: 6,
+            paddingTop: 6,
+            borderTop: '1px solid var(--border-hair)',
           }}
         >
-          <span className="mono-stat">{display.freq > 0 ? `${display.freq.toFixed(1)} Hz` : '--- Hz'}</span>
-          <span className="mono-stat">
-            {display.freq > 0 ? `${display.cents > 0 ? '+' : ''}${display.cents} cents` : '0 cents'}
-          </span>
-          <span className="mono-stat">Claridad {display.clarity}%</span>
+          <span className="mono">{display.freq > 0 ? `${display.freq.toFixed(1)} Hz` : '--- Hz'}</span>
+          <span className="mono">{display.cents > 0 ? `+${display.cents}¢` : `${display.cents}¢`}</span>
+          <span className="mono">Claridad {display.clarity}%</span>
         </div>
       </div>
 
-      <div style={{ marginTop: 12 }}>
-        <div className="section-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Volume2 size={12} /> Cuerdas de referencia (clic para oír)
+      <div style={{ marginTop: 8 }}>
+        <div className="section-kicker" style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+          <Volume2 size={11} /> Cuerdas ({tuning.shortName}) · clic para oír
         </div>
         <div className="tuner-strings">
           {tuning.strings.map((s) => {
@@ -198,10 +163,10 @@ export const ChromaticTuner: React.FC<ChromaticTunerProps> = ({
                 key={s.stringNumber}
                 type="button"
                 className={`string-peg ${isTuned ? 'in-tune' : isActive ? 'active' : ''}`}
-                title={`Escuchar cuerda ${s.stringNumber} (${s.labelEs})`}
+                title={`${s.stringNumber}ª cuerda · ${s.labelEs}`}
                 onClick={() => void ampEngine.playReferenceNote(s.midi, 0.6, 1.8)}
               >
-                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{s.stringNumber}ª</span>
+                <span style={{ fontSize: 9, opacity: 0.7 }}>{s.stringNumber}ª</span>
                 <strong>{s.name}</strong>
               </button>
             );

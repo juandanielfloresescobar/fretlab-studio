@@ -1,29 +1,36 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  Activity,
   Circle,
+  Disc3,
   Download,
   FileMusic,
   GraduationCap,
   Guitar,
-  Headphones,
+  Keyboard,
+  Moon,
   Plug,
   PlugZap,
   RefreshCw,
   ShieldCheck,
   Sliders,
   Square,
+  Sun,
+  Timer,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { ampEngine, type AudioDeviceOption, type RecordedTake } from '../audio/ampEngine';
 import type { InputChannelMode } from '../audio/presets';
 
-export type StudioTab = 'amp' | 'practice' | 'tabs' | 'audit';
+export type StudioTab = 'amp' | 'practice' | 'jam' | 'tabs' | 'audit';
+export type StudioTheme = 'dark' | 'light';
 
 interface StudioTopBarProps {
   activeTab: StudioTab;
+  theme: StudioTheme;
   onSelectTab: (tab: StudioTab) => void;
+  onToggleTheme: () => void;
+  onToggleShortcuts: () => void;
   devices: AudioDeviceOption[];
   selectedDeviceId: string;
   channelMode: InputChannelMode;
@@ -31,20 +38,27 @@ interface StudioTopBarProps {
   isConnecting: boolean;
   connectError: string | null;
   monitorMuted: boolean;
+  metronomeRunning: boolean;
   isRecording: boolean;
   takes: RecordedTake[];
   auditRecommendationCount: number;
+  activePresetName: string;
+  activeTuningLabel: string;
   onRefreshDevices: () => void;
   onSelectDevice: (deviceId: string) => void;
   onSelectChannelMode: (mode: InputChannelMode) => void;
   onToggleConnect: () => void;
   onToggleMonitorMute: () => void;
+  onToggleMetronome: () => void;
   onToggleRecord: () => void;
 }
 
 export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   activeTab,
+  theme,
   onSelectTab,
+  onToggleTheme,
+  onToggleShortcuts,
   devices,
   selectedDeviceId,
   channelMode,
@@ -52,25 +66,32 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   isConnecting,
   connectError,
   monitorMuted,
+  metronomeRunning,
   isRecording,
   takes,
   auditRecommendationCount,
+  activePresetName,
+  activeTuningLabel,
   onRefreshDevices,
   onSelectDevice,
   onSelectChannelMode,
   onToggleConnect,
   onToggleMonitorMute,
+  onToggleMetronome,
   onToggleRecord,
 }) => {
   const meterCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const latencySpanRef = useRef<HTMLSpanElement | null>(null);
-  const clipDotRef = useRef<HTMLSpanElement | null>(null);
+  const clipTagRef = useRef<HTMLSpanElement | null>(null);
+  const themeRef = useRef(theme);
 
-  // 60fps zero-react-rerender VU meter + latency readout
+  useEffect(() => {
+    themeRef.current = theme;
+  }, [theme]);
+
+  // 60fps pure monochrome B&W VU meter
   useEffect(() => {
     let rafId = 0;
-    let peakHold = -100;
-    let peakHoldFrames = 0;
     let frame = 0;
 
     const draw = () => {
@@ -80,57 +101,45 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
+          const isDark = themeRef.current === 'dark';
           const w = canvas.width;
           const h = canvas.height;
-          ctx.clearRect(0, 0, w, h);
-
-          // Background track
-          ctx.fillStyle = '#0c0e12';
+          ctx.fillStyle = isDark ? '#050505' : '#ececec';
           ctx.fillRect(0, 0, w, h);
 
           const normIn = Math.max(0, Math.min(1, (tel.inputDb + 64) / 64));
           const normOut = Math.max(0, Math.min(1, (tel.outputDb + 64) / 64));
 
-          if (tel.inputDb > peakHold) {
-            peakHold = tel.inputDb;
-            peakHoldFrames = 24;
-          } else if (peakHoldFrames > 0) {
-            peakHoldFrames--;
-          } else {
-            peakHold = Math.max(-100, peakHold - 1.2);
-          }
-
-          // Top bar: Pre-FX Input (Behringer)
           const drawBar = (y: number, barH: number, norm: number) => {
-            const segments = 22;
+            const segments = 18;
             const segW = (w - 4) / segments;
             const lit = Math.round(norm * segments);
             for (let i = 0; i < segments; i++) {
               if (i < lit) {
-                ctx.fillStyle = i >= 19 ? '#ec5d5d' : i >= 14 ? '#e69536' : '#2fd08a';
+                ctx.fillStyle = isDark ? '#ffffff' : '#0a0a0a';
               } else {
-                ctx.fillStyle = 'rgba(255,255,255,0.08)';
+                ctx.fillStyle = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
               }
               ctx.fillRect(2 + i * segW, y, Math.max(1, segW - 1.5), barH);
             }
           };
 
-          drawBar(2, 5, normIn);
-          drawBar(9, 5, normOut);
+          drawBar(2, 4, normIn);
+          drawBar(8, 4, normOut);
         }
       }
 
-      if (clipDotRef.current) {
-        clipDotRef.current.className = tel.isClipping ? 'led-dot red' : isConnected ? 'led-dot green' : 'led-dot';
+      if (clipTagRef.current) {
+        clipTagRef.current.className = tel.isClipping ? 'clip-tag show' : 'clip-tag';
       }
 
       frame++;
       if (frame % 20 === 0 && latencySpanRef.current) {
         if (ampEngine.isReady) {
-          const latStr = tel.latencyMs > 0 ? `${tel.latencyMs.toFixed(1)} ms` : '<10 ms';
-          latencySpanRef.current.textContent = `${latStr} · ${(tel.sampleRate / 1000).toFixed(1)} kHz`;
+          const latStr = tel.latencyMs > 0 ? `${tel.latencyMs.toFixed(0)}ms` : '<10ms';
+          latencySpanRef.current.textContent = `${latStr} · ${(tel.sampleRate / 1000).toFixed(1)}k`;
         } else {
-          latencySpanRef.current.textContent = 'Audio en espera';
+          latencySpanRef.current.textContent = 'En espera';
         }
       }
 
@@ -139,197 +148,229 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
-  }, [isConnected]);
+  }, []);
 
   return (
-    <header className="studio-topbar">
-      <div className="studio-topbar-inner">
-        <div className="studio-brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Guitar size={19} />
+    <header className="studio-header">
+      {/* Row 1: Brand, 5 Single-Screen Workspaces & Quick Studio Controls */}
+      <div className="header-row">
+        <div className="header-group">
+          <div className="brand-lockup">
+            <div className="brand-mark" aria-hidden="true">
+              <Guitar size={15} />
+            </div>
+            <h1 className="brand-title">FRETLAB</h1>
           </div>
-          <div>
-            <h1 className="brand-title">FretLab Studio</h1>
-            <div className="brand-sub">Ampli Web · Práctica Anti-Falsos-Errores · Tabs</div>
-          </div>
+
+          <nav className="studio-nav" aria-label="Vistas del estudio">
+            <button
+              id="nav-tab-amp"
+              type="button"
+              className={`nav-tab ${activeTab === 'amp' ? 'active' : ''}`}
+              onClick={() => onSelectTab('amp')}
+            >
+              <Sliders size={13} />
+              <span>Amplificador</span>
+            </button>
+            <button
+              id="nav-tab-practice"
+              type="button"
+              className={`nav-tab ${activeTab === 'practice' ? 'active' : ''}`}
+              onClick={() => onSelectTab('practice')}
+            >
+              <GraduationCap size={13} />
+              <span>Púa &amp; Ejercicios</span>
+            </button>
+            <button
+              id="nav-tab-jam"
+              type="button"
+              className={`nav-tab ${activeTab === 'jam' ? 'active' : ''}`}
+              onClick={() => onSelectTab('jam')}
+            >
+              <Disc3 size={13} />
+              <span>Jam Looper</span>
+            </button>
+            <button
+              id="nav-tab-tabs"
+              type="button"
+              className={`nav-tab ${activeTab === 'tabs' ? 'active' : ''}`}
+              onClick={() => onSelectTab('tabs')}
+            >
+              <FileMusic size={13} />
+              <span>Tablaturas</span>
+            </button>
+            <button
+              id="nav-tab-audit"
+              type="button"
+              className={`nav-tab ${activeTab === 'audit' ? 'active' : ''}`}
+              onClick={() => onSelectTab('audit')}
+            >
+              <ShieldCheck size={13} />
+              <span>Auditoría</span>
+              {auditRecommendationCount > 0 && <span className="nav-badge">{auditRecommendationCount}</span>}
+            </button>
+          </nav>
         </div>
 
-        <nav className="studio-nav" aria-label="Espacios de trabajo">
+        <div className="header-group">
           <button
-            id="nav-tab-amp"
+            id="btn-quick-metronome"
             type="button"
-            className={`nav-tab ${activeTab === 'amp' ? 'active' : ''}`}
-            onClick={() => onSelectTab('amp')}
+            className={`btn btn-xs ${metronomeRunning ? 'btn-inv' : 'btn-ghost'}`}
+            onClick={onToggleMetronome}
+            title="Metrónomo rápido (Tecla M)"
           >
-            <Sliders size={15} />
-            <span>Amplificador</span>
+            <Timer size={12} />
+            <span>{metronomeRunning ? 'Metrónomo ON' : 'Metrónomo'}</span>
           </button>
-          <button
-            id="nav-tab-practice"
-            type="button"
-            className={`nav-tab ${activeTab === 'practice' ? 'active' : ''}`}
-            onClick={() => onSelectTab('practice')}
-          >
-            <GraduationCap size={15} />
-            <span>Ejercicios</span>
-          </button>
-          <button
-            id="nav-tab-tabs"
-            type="button"
-            className={`nav-tab ${activeTab === 'tabs' ? 'active' : ''}`}
-            onClick={() => onSelectTab('tabs')}
-          >
-            <FileMusic size={15} />
-            <span>Tablaturas</span>
-          </button>
-          <button
-            id="nav-tab-audit"
-            type="button"
-            className={`nav-tab ${activeTab === 'audit' ? 'active' : ''}`}
-            onClick={() => onSelectTab('audit')}
-          >
-            <ShieldCheck size={15} />
-            <span>Anti-Falsos-Errores</span>
-            {auditRecommendationCount > 0 && <span className="nav-badge">{auditRecommendationCount}</span>}
-          </button>
-        </nav>
 
-        <div className="io-group">
           <button
             id="btn-record-take"
             type="button"
-            className={`btn btn-sm ${isRecording ? 'btn-danger' : ''}`}
+            className={`btn btn-xs ${isRecording ? 'btn-inv' : ''}`}
             onClick={onToggleRecord}
-            title="Grabar tu guitarra procesada por el ampli en formato WAV sin pérdida"
+            title="Grabar toma estéreo WAV sin pérdida (Tecla R)"
           >
-            {isRecording ? <Square size={12} fill="currentColor" /> : <Circle size={12} fill="#ec5d5d" color="#ec5d5d" />}
-            <span>{isRecording ? 'Detener toma' : 'Grabar WAV'}</span>
+            {isRecording ? <Square size={10} fill="currentColor" /> : <Circle size={10} fill="currentColor" />}
+            <span>{isRecording ? 'Detener' : 'WAV'}</span>
           </button>
+
           {takes.length > 0 && (
             <a
               href={takes[0].url}
               download={`${takes[0].name.replace(/\s+/g, '_')}.wav`}
-              className="btn btn-sm btn-ghost"
-              title={`Descargar última grabación: ${takes[0].name}`}
+              className="btn btn-xs btn-ghost"
+              title={`Descargar ${takes[0].name}`}
             >
-              <Download size={13} />
-              <span>{takes[0].name}</span>
+              <Download size={12} />
             </a>
           )}
+
+          <button
+            id="btn-toggle-theme"
+            type="button"
+            className="btn btn-xs"
+            onClick={onToggleTheme}
+            title="Cambiar entre Modo Oscuro y Modo Claro (Tecla D)"
+          >
+            {theme === 'dark' ? <Sun size={12} /> : <Moon size={12} />}
+            <span>{theme === 'dark' ? 'Claro' : 'Oscuro'}</span>
+          </button>
+
+          <button
+            id="btn-shortcuts-help"
+            type="button"
+            className="btn btn-xs btn-ghost"
+            onClick={onToggleShortcuts}
+            title="Ver atajos de teclado (Tecla ?)"
+            aria-label="Atajos de teclado"
+          >
+            <Keyboard size={13} />
+          </button>
         </div>
       </div>
 
-      {/* Persistent Behringer / Audio Interface IO Bar */}
-      <div className="io-bar">
-        <div className="io-bar-inner">
-          <div className="io-group">
-            <button
-              id="btn-connect-guitar"
-              type="button"
-              className={`btn btn-sm ${isConnected ? 'btn-connected' : 'btn-primary'}`}
-              disabled={isConnecting}
-              onClick={onToggleConnect}
-            >
-              {isConnected ? <PlugZap size={14} /> : <Plug size={14} />}
-              <span>{isConnecting ? 'Conectando...' : isConnected ? 'Guitarra conectada' : 'Conectar guitarra (Behringer)'}</span>
+      {/* Row 2: Behringer Interface, Channel Routing, Monochrome Meter & Active Rig Readout */}
+      <div className="header-row">
+        <div className="header-group">
+          <button
+            id="btn-connect-guitar"
+            type="button"
+            className={`btn btn-xs ${isConnected ? 'btn-inv' : ''}`}
+            disabled={isConnecting}
+            onClick={onToggleConnect}
+          >
+            {isConnected ? <PlugZap size={12} /> : <Plug size={12} />}
+            <span>{isConnecting ? 'Conectando...' : isConnected ? 'Behringer ON' : 'Conectar guitarra'}</span>
+          </button>
+
+          <select
+            id="select-audio-device"
+            className="io-select"
+            value={selectedDeviceId}
+            onChange={(e) => onSelectDevice(e.target.value)}
+            aria-label="Interfaz de audio de entrada"
+          >
+            <option value="">Entrada predeterminada Mac</option>
+            {devices.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.isBehringerOrInterface ? '★ ' : ''}
+                {d.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className="btn btn-xs btn-ghost"
+            onClick={onRefreshDevices}
+            title="Refrescar interfaces USB"
+            aria-label="Refrescar interfaces USB"
+          >
+            <RefreshCw size={11} />
+          </button>
+
+          <div className="segmented" role="group" aria-label="Canal de entrada Behringer">
+            <button type="button" className={channelMode === 'mix' ? 'active' : ''} onClick={() => onSelectChannelMode('mix')}>
+              Mezcla
             </button>
-
-            <select
-              id="select-audio-device"
-              className="io-select"
-              value={selectedDeviceId}
-              onChange={(e) => onSelectDevice(e.target.value)}
-              aria-label="Interfaz de audio de entrada"
-              title="Selecciona tu interfaz USB (Behringer UMC / UM2 / USB Audio Codec)"
-            >
-              <option value="">Entrada predeterminada del Mac</option>
-              {devices.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.isBehringerOrInterface ? '★ ' : ''}
-                  {d.label}
-                </option>
-              ))}
-            </select>
-
+            <button type="button" className={channelMode === 'ch1' ? 'active' : ''} onClick={() => onSelectChannelMode('ch1')}>
+              Ch 1
+            </button>
             <button
               type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={onRefreshDevices}
-              title="Actualizar lista de interfaces USB"
-              aria-label="Actualizar interfaces de audio"
+              className={channelMode === 'ch2' ? 'active' : ''}
+              onClick={() => onSelectChannelMode('ch2')}
+              title="Canal 2 (Entrada INST 2 en Behringer UM2/UMC22)"
             >
-              <RefreshCw size={13} />
+              Ch 2 · Inst
             </button>
-
-            <div className="segmented" role="group" aria-label="Canal de entrada Behringer">
-              <button
-                type="button"
-                className={channelMode === 'mix' ? 'active' : ''}
-                onClick={() => onSelectChannelMode('mix')}
-                title="Mezcla ambos canales al centro en ambos auriculares"
-              >
-                Mezcla
-              </button>
-              <button
-                type="button"
-                className={channelMode === 'ch1' ? 'active' : ''}
-                onClick={() => onSelectChannelMode('ch1')}
-                title="Solo Canal 1 (Izquierda · Entrada 1)"
-              >
-                Ch 1
-              </button>
-              <button
-                type="button"
-                className={channelMode === 'ch2' ? 'active' : ''}
-                onClick={() => onSelectChannelMode('ch2')}
-                title="Solo Canal 2 (Derecha · Entrada INST 2 en Behringer UM2/UMC22)"
-              >
-                Ch 2 · Inst
-              </button>
-            </div>
           </div>
+        </div>
 
-          <div className="io-group">
-            <div className="meter-wrap" title="Arriba: entrada Pre-FX · Abajo: salida ampli">
-              <span ref={clipDotRef} className="led-dot" />
-              <canvas ref={meterCanvasRef} width={112} height={16} className="meter-canvas" />
-              <Activity size={13} color="var(--text-muted)" />
-              <span ref={latencySpanRef} className="mono-stat">
-                Audio en espera
-              </span>
-            </div>
+        <div className="header-group">
+          <span className="mono" style={{ maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <strong style={{ color: 'var(--fg-primary)' }}>{activePresetName}</strong> · {activeTuningLabel}
+          </span>
 
-            <button
-              id="btn-monitor-mute"
-              type="button"
-              className={`btn btn-sm ${monitorMuted ? 'btn-danger' : 'btn-ghost'}`}
-              onClick={onToggleMonitorMute}
-              title="Silencia el monitoreo web si activaste Direct Monitor en la interfaz Behringer"
-            >
-              {monitorMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-              <span>{monitorMuted ? 'Monitor silenciado' : 'Auriculares ON'}</span>
-            </button>
-
-            <span className="mono-stat" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Headphones size={12} color="var(--amber)" /> Cable Mac
+          <div className="meter-box" title="Arriba: Entrada Pre-FX · Abajo: Salida Ampli">
+            <span className={`led ${isConnected ? 'on' : ''}`} />
+            <canvas ref={meterCanvasRef} width={92} height={14} className="meter-canvas" />
+            <span ref={clipTagRef} className="clip-tag">
+              CLIP
+            </span>
+            <span ref={latencySpanRef} className="mono">
+              En espera
             </span>
           </div>
-        </div>
 
-        {connectError && (
-          <div
-            style={{
-              maxWidth: 1440,
-              margin: '0 auto',
-              padding: '0 20px 8px',
-              color: 'var(--crimson)',
-              fontSize: 12.5,
-            }}
+          <button
+            id="btn-monitor-mute"
+            type="button"
+            className={`btn btn-xs ${monitorMuted ? 'btn-dashed' : 'btn-ghost'}`}
+            onClick={onToggleMonitorMute}
+            title="Silencia el monitoreo web si usas Direct Monitor físico en tu Behringer"
           >
-            {connectError}
-          </div>
-        )}
+            {monitorMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+            <span>{monitorMuted ? 'Mute Web' : 'Monitoreo'}</span>
+          </button>
+        </div>
       </div>
+
+      {connectError && (
+        <div
+          style={{
+            padding: '4px 12px',
+            borderTop: '1px solid var(--border-strong)',
+            background: 'var(--inv-bg)',
+            color: 'var(--inv-fg)',
+            fontSize: 11.5,
+            fontWeight: 600,
+          }}
+        >
+          {connectError}
+        </div>
+      )}
     </header>
   );
 };

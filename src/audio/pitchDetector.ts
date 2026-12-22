@@ -12,6 +12,8 @@ export interface PitchReading {
   hasSignal: boolean;
   rms: number;
   db: number;
+  /** High-frequency energy ratio (0..1): low (<0.22) indicates palm-muted damping, high indicates open ring */
+  brightnessRatio: number;
   frequency: number;
   clarity: number;
   midi: number;
@@ -26,18 +28,13 @@ export interface PitchReading {
     targetLabelEs: string;
     centsFromString: number;
   } | null;
-  chroma: Float32Array; // 12 pitch classes normalized 0..1
+  chroma: Float32Array;
   timestampMs: number;
 }
 
-const MIN_GUITAR_HZ = 68; // safely below Drop D (73.4 Hz)
-const MAX_GUITAR_HZ = 1420; // safely above 24th fret high E (~1318 Hz)
+const MIN_GUITAR_HZ = 58; // safely below Drop C (C2 = 65.4 Hz)
+const MAX_GUITAR_HZ = 1420;
 
-/**
- * Real-time guitar pitch + spectral chroma analyzer.
- * Uses McLeod Pitch Method (pitchy) for single-note precision and
- * a lightweight guitar-range Goertzel filterbank for chord chroma estimation.
- */
 export class GuitarPitchAnalyzer {
   private readonly detector: PitchDetector<Float32Array>;
   private readonly timeBuffer: Float32Array<ArrayBuffer>;
@@ -66,12 +63,19 @@ export class GuitarPitchAnalyzer {
   ): PitchReading {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let sumSq = 0;
+    let diffSq = 0;
     for (let i = 0; i < samples.length; i++) {
       const s = samples[i];
       sumSq += s * s;
+      if (i > 0) {
+        const d = s - samples[i - 1];
+        diffSq += d * d;
+      }
     }
     const rms = Math.sqrt(sumSq / samples.length);
     const db = rms > 1e-6 ? 20 * Math.log10(rms) : -100;
+    // Normalized first-difference energy approximates spectral brightness for palm-mute detection
+    const brightnessRatio = sumSq > 1e-8 ? Math.min(1, Math.sqrt(diffSq / sumSq)) : 0;
 
     this.chroma.fill(0);
     if (db < noiseFloorDb) {
@@ -79,6 +83,7 @@ export class GuitarPitchAnalyzer {
         hasSignal: false,
         rms,
         db,
+        brightnessRatio,
         frequency: 0,
         clarity: 0,
         midi: 0,
@@ -102,6 +107,7 @@ export class GuitarPitchAnalyzer {
         hasSignal: true,
         rms,
         db,
+        brightnessRatio,
         frequency: 0,
         clarity,
         midi: 0,
@@ -122,7 +128,6 @@ export class GuitarPitchAnalyzer {
     const exactFreq = midiToFrequency(nearestMidi);
     const cents = centsBetween(rawFreq, exactFreq);
 
-    // Closest guitar string for tuner guidance
     let bestStr = tuning.strings[0];
     let bestDist = Infinity;
     for (const s of tuning.strings) {
@@ -137,6 +142,7 @@ export class GuitarPitchAnalyzer {
       hasSignal: true,
       rms,
       db,
+      brightnessRatio,
       frequency: rawFreq,
       clarity,
       midi,
@@ -158,18 +164,15 @@ export class GuitarPitchAnalyzer {
     };
   }
 
-  /**
-   * Computes a 12-bin pitch-class chroma profile across guitar range (MIDI 40..76)
-   * using decimated Goertzel magnitude probes — fast enough for 60fps with low CPU.
-   */
   private computeChroma(samples: Float32Array, sampleRate: number): void {
-    const stride = 4; // downsample 48k -> 12k (Nyquist 6kHz, well above guitar fundamentals)
+    const stride = 4;
     const effSr = sampleRate / stride;
     const n = Math.min(512, Math.floor(samples.length / stride));
     if (n < 64) return;
 
     let maxVal = 1e-6;
-    for (let midi = 40; midi <= 76; midi++) {
+    // Extended down to MIDI 36 (C2) for Drop C / Drop C# chords
+    for (let midi = 36; midi <= 76; midi++) {
       const freq = midiToFrequency(midi);
       const omega = (2 * Math.PI * freq) / effSr;
       const coeff = 2 * Math.cos(omega);

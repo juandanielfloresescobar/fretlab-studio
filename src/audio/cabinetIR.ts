@@ -1,4 +1,10 @@
-export type CabinetType = 'tweed-1x12' | 'british-2x12' | 'modern-4x12' | 'acoustic-body' | 'bypass';
+export type CabinetType =
+  | 'tweed-1x12'
+  | 'blues-2x10'
+  | 'british-2x12'
+  | 'recto-4x12'
+  | 'modern-4x12'
+  | 'bypass';
 export type ReverbType = 'room' | 'spring' | 'hall';
 
 interface CabinetSpec {
@@ -14,11 +20,22 @@ const CABINET_SPECS: Record<Exclude<CabinetType, 'bypass'>, CabinetSpec> = {
     lowPassHz: 4600,
     resonances: [
       { freq: 118, q: 2.2, gainDb: 5.5 },
-      { freq: 620, q: 1.4, gainDb: 2.0 },
+      { freq: 620, q: 1.4, gainDb: 2.2 },
       { freq: 2100, q: 1.8, gainDb: 3.0 },
       { freq: 3900, q: 2.5, gainDb: -4.0 },
     ],
     decayMs: 24,
+  },
+  'blues-2x10': {
+    highPassHz: 95,
+    lowPassHz: 5300,
+    resonances: [
+      { freq: 132, q: 2.0, gainDb: 4.0 },
+      { freq: 880, q: 1.3, gainDb: 2.8 },
+      { freq: 2750, q: 1.6, gainDb: 4.0 },
+      { freq: 4700, q: 2.2, gainDb: -3.5 },
+    ],
+    decayMs: 22,
   },
   'british-2x12': {
     highPassHz: 92,
@@ -31,35 +48,31 @@ const CABINET_SPECS: Record<Exclude<CabinetType, 'bypass'>, CabinetSpec> = {
     ],
     decayMs: 28,
   },
-  'modern-4x12': {
-    highPassHz: 80,
-    lowPassHz: 5600,
+  'recto-4x12': {
+    // Tight closed-back V30 4x12 tailored for Nu Metal palm mutes in Drop D / Drop C
+    highPassHz: 74,
+    lowPassHz: 5500,
     resonances: [
-      { freq: 92, q: 2.6, gainDb: 6.5 },
-      { freq: 520, q: 1.5, gainDb: -4.5 },
-      { freq: 1850, q: 1.5, gainDb: 3.5 },
-      { freq: 3100, q: 1.9, gainDb: 4.0 },
+      { freq: 88, q: 2.8, gainDb: 7.2 },
+      { freq: 430, q: 1.6, gainDb: -5.5 },
+      { freq: 1650, q: 1.4, gainDb: 3.0 },
+      { freq: 3250, q: 2.0, gainDb: 5.2 },
     ],
-    decayMs: 32,
+    decayMs: 30,
   },
-  'acoustic-body': {
-    highPassHz: 75,
-    lowPassHz: 9500,
+  'modern-4x12': {
+    highPassHz: 82,
+    lowPassHz: 5800,
     resonances: [
-      { freq: 108, q: 3.0, gainDb: 3.5 },
-      { freq: 230, q: 2.5, gainDb: 2.2 },
-      { freq: 950, q: 1.2, gainDb: -1.5 },
-      { freq: 4800, q: 1.0, gainDb: 1.5 },
+      { freq: 94, q: 2.5, gainDb: 6.0 },
+      { freq: 520, q: 1.5, gainDb: -4.2 },
+      { freq: 2050, q: 1.5, gainDb: 4.0 },
+      { freq: 3600, q: 1.9, gainDb: 3.5 },
     ],
-    decayMs: 38,
+    decayMs: 28,
   },
 };
 
-/**
- * Generates a realistic minimum-phase-like guitar speaker cabinet Impulse Response
- * via OfflineAudioContext filtering of a damped impulse + cabinet early reflections.
- * Zero network download required, runs cleanly on Cloudflare static apps.
- */
 export async function createCabinetIR(
   sampleRate: number,
   type: Exclude<CabinetType, 'bypass'>,
@@ -72,7 +85,6 @@ export async function createCabinetIR(
   const data = impulse.getChannelData(0);
   data[0] = 1.0;
 
-  // Deterministic pseudo-random short cabinet early reflections (wood box resonance)
   let seed = type.length * 9137 + 1337;
   const nextRand = () => {
     seed = (seed * 16807) % 2147483647;
@@ -82,7 +94,7 @@ export async function createCabinetIR(
   for (let i = 1; i < length; i++) {
     const t = i / length;
     const decay = Math.exp(-t * 9.5);
-    data[i] = nextRand() * decay * 0.045;
+    data[i] = nextRand() * decay * 0.042;
   }
 
   const src = offline.createBufferSource();
@@ -91,9 +103,8 @@ export async function createCabinetIR(
   const hp = offline.createBiquadFilter();
   hp.type = 'highpass';
   hp.frequency.value = spec.highPassHz;
-  hp.Q.value = 0.8;
+  hp.Q.value = 0.85;
 
-  // Steep dual-stage lowpass removes harsh digital distortion fizz above speaker cone roll-off
   const lp1 = offline.createBiquadFilter();
   lp1.type = 'lowpass';
   lp1.frequency.value = spec.lowPassHz;
@@ -101,8 +112,8 @@ export async function createCabinetIR(
 
   const lp2 = offline.createBiquadFilter();
   lp2.type = 'lowpass';
-  lp2.frequency.value = spec.lowPassHz * 1.12;
-  lp2.Q.value = 0.7;
+  lp2.frequency.value = spec.lowPassHz * 1.1;
+  lp2.Q.value = 0.72;
 
   let prev: AudioNode = src;
   prev.connect(hp);
@@ -124,8 +135,6 @@ export async function createCabinetIR(
   src.start(0);
 
   const rendered = await offline.startRendering();
-
-  // Normalize RMS so switching cabinets preserves perceived volume
   const out = rendered.getChannelData(0);
   let energy = 0;
   for (let i = 0; i < out.length; i++) energy += out[i] * out[i];
@@ -136,16 +145,10 @@ export async function createCabinetIR(
   return rendered;
 }
 
-/**
- * Generates a musical stereo damped reverb IR (Room, Spring, or Studio Hall).
- */
-export function createReverbIR(
-  ctx: BaseAudioContext,
-  type: ReverbType = 'room',
-): AudioBuffer {
+export function createReverbIR(ctx: BaseAudioContext, type: ReverbType = 'room'): AudioBuffer {
   const sr = ctx.sampleRate;
-  const durationSec = type === 'hall' ? 2.1 : type === 'spring' ? 1.35 : 0.9;
-  const decayExp = type === 'hall' ? 2.4 : type === 'spring' ? 3.2 : 3.8;
+  const durationSec = type === 'hall' ? 2.1 : type === 'spring' ? 1.35 : 0.85;
+  const decayExp = type === 'hall' ? 2.3 : type === 'spring' ? 3.1 : 3.9;
   const length = Math.floor(sr * durationSec);
   const buffer = ctx.createBuffer(2, length, sr);
 
@@ -164,7 +167,6 @@ export function createReverbIR(
       const env = Math.pow(1 - t, decayExp);
       let sample = nextRand() * env;
       if (type === 'spring') {
-        // Subtle metallic spring ripple
         sample *= 0.85 + 0.15 * Math.sin(i * 0.045 + ch * 1.4);
       }
       lp = lp + damp * (sample - lp);

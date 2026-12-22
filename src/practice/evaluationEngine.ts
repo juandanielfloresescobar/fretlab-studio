@@ -6,23 +6,26 @@ export type EvaluationVerdict = 'correct' | 'close' | 'uncertain' | 'wrong';
 
 export interface CalibrationProfile {
   profileMode: ToleranceProfileId;
-  pitchToleranceCents: number; // ± cents considered dead-on / clean
-  closeToleranceCents: number; // ± cents considered "~ casi" (right note, mild pressure/tuning drift)
-  timingWindowMs: number; // ± ms considered on-time in Play-Along mode
-  latencyOffsetMs: number; // compensates USB audio interface + browser render delay
-  noiseFloorDb: number; // minimum dB to treat as intentional pluck
-  minClarity: number; // below this clarity -> '?' uncertain (NEVER penalizes!)
-  octaveHarmonicShield: boolean; // prevents 2nd-harmonic (+/-12 st) false errors on bass strings
-  minStableFrames: number; // consecutive frames before confirming a wrong note
+  pitchToleranceCents: number;
+  closeToleranceCents: number;
+  timingWindowMs: number;
+  latencyOffsetMs: number;
+  noiseFloorDb: number;
+  minClarity: number;
+  octaveHarmonicShield: boolean;
+  minStableFrames: number;
 }
 
 export interface ExpectedTarget {
-  kind: 'note' | 'chord';
+  kind: 'note' | 'chord' | 'pick-accent' | 'palm-mute';
   stepIndex: number;
   label: string;
   midi: number;
   chordPitchClasses?: number[];
   expectedTimeMs?: number;
+  dynamicTarget?: 'soft' | 'accent';
+  baselineDb?: number;
+  palmMuteExpected?: boolean;
 }
 
 export interface AuditEvent {
@@ -73,7 +76,7 @@ export const CALIBRATION_PRESETS: Record<ToleranceProfileId, CalibrationProfile>
     timingWindowMs: 220,
     latencyOffsetMs: 18,
     noiseFloorDb: -54,
-    minClarity: 0.74,
+    minClarity: 0.72,
     octaveHarmonicShield: true,
     minStableFrames: 3,
   },
@@ -139,11 +142,18 @@ export function evaluateReading(
     return evaluateChordReading(reading, target, profile, timingOffsetMs);
   }
 
-  if (!reading.hasSignal || reading.frequency <= 0 || reading.clarity < profile.minClarity) {
+  // Palm-muted bass notes naturally have slightly lower periodicity clarity than open rings;
+  // allow 0.08 extra clarity forgiveness when palmMuteExpected is active.
+  const effectiveMinClarity =
+    target.kind === 'palm-mute' && target.palmMuteExpected
+      ? Math.max(0.58, profile.minClarity - 0.1)
+      : profile.minClarity;
+
+  if (!reading.hasSignal || reading.frequency <= 0 || reading.clarity < effectiveMinClarity) {
     const reason =
       reading.db < profile.noiseFloorDb + 4
         ? 'Señal muy baja cerca del piso de ruido — no se penalizó.'
-        : `Claridad insuficiente (${Math.round(reading.clarity * 100)}%, posible trasteo o ataque de púa) — marcado como dudoso sin error.`;
+        : `Claridad insuficiente (${Math.round(reading.clarity * 100)}%, posible trasteo o ataque de púa) — marcado "?" sin error.`;
     return {
       timestampMs: now,
       stepIndex: target.stepIndex,
@@ -184,6 +194,126 @@ export function evaluateReading(
   const detectedLabel = `${detectedInfo.nameEs} (${detectedInfo.name}${detectedInfo.octave})`;
 
   if (absCents <= profile.pitchToleranceCents) {
+    // 1. Check Pick Accent Dynamics if requested
+    if (target.kind === 'pick-accent' && target.dynamicTarget && target.baselineDb !== undefined) {
+      const deltaDb = reading.db - target.baselineDb;
+      if (target.dynamicTarget === 'accent' && deltaDb < 2.2) {
+        return {
+          timestampMs: now,
+          stepIndex: target.stepIndex,
+          expectedLabel: target.label,
+          expectedMidi: target.midi,
+          detectedLabel,
+          detectedMidi: reading.nearestMidi,
+          detectedFreqHz: Math.round(reading.frequency * 10) / 10,
+          clarity: reading.clarity,
+          db: Math.round(reading.db * 10) / 10,
+          centsOff: roundedCents,
+          timingOffsetMs,
+          verdict: 'close',
+          reasonEs: `Nota correcta, ataca la púa un poco más fuerte para marcar el acento (${reading.db.toFixed(1)} dB).`,
+          octaveShieldTriggered,
+        };
+      }
+      if (target.dynamicTarget === 'soft' && deltaDb > 4.5) {
+        return {
+          timestampMs: now,
+          stepIndex: target.stepIndex,
+          expectedLabel: target.label,
+          expectedMidi: target.midi,
+          detectedLabel,
+          detectedMidi: reading.nearestMidi,
+          detectedFreqHz: Math.round(reading.frequency * 10) / 10,
+          clarity: reading.clarity,
+          db: Math.round(reading.db * 10) / 10,
+          centsOff: roundedCents,
+          timingOffsetMs,
+          verdict: 'close',
+          reasonEs: `Nota correcta, relaja la muñeca para un golpe suave (${reading.db.toFixed(1)} dB).`,
+          octaveShieldTriggered,
+        };
+      }
+      return {
+        timestampMs: now,
+        stepIndex: target.stepIndex,
+        expectedLabel: target.label,
+        expectedMidi: target.midi,
+        detectedLabel,
+        detectedMidi: reading.nearestMidi,
+        detectedFreqHz: Math.round(reading.frequency * 10) / 10,
+        clarity: reading.clarity,
+        db: Math.round(reading.db * 10) / 10,
+        centsOff: roundedCents,
+        timingOffsetMs,
+        verdict: 'correct',
+        reasonEs:
+          target.dynamicTarget === 'accent'
+            ? `Acento de púa firme (${reading.db.toFixed(1)} dB).`
+            : `Golpe suave controlado (${reading.db.toFixed(1)} dB).`,
+        octaveShieldTriggered,
+      };
+    }
+
+    // 2. Check Palm Mute vs Open ring if requested
+    if (target.kind === 'palm-mute' && target.palmMuteExpected !== undefined) {
+      const isMutedAcoustic = reading.brightnessRatio <= 0.25;
+      if (target.palmMuteExpected && !isMutedAcoustic) {
+        return {
+          timestampMs: now,
+          stepIndex: target.stepIndex,
+          expectedLabel: target.label,
+          expectedMidi: target.midi,
+          detectedLabel,
+          detectedMidi: reading.nearestMidi,
+          detectedFreqHz: Math.round(reading.frequency * 10) / 10,
+          clarity: reading.clarity,
+          db: Math.round(reading.db * 10) / 10,
+          centsOff: roundedCents,
+          timingOffsetMs,
+          verdict: 'close',
+          reasonEs: 'Nota correcta, pero sonó abierta: apoya el canto de la palma justo sobre el puente.',
+          octaveShieldTriggered,
+        };
+      }
+      if (!target.palmMuteExpected && reading.brightnessRatio < 0.14) {
+        return {
+          timestampMs: now,
+          stepIndex: target.stepIndex,
+          expectedLabel: target.label,
+          expectedMidi: target.midi,
+          detectedLabel,
+          detectedMidi: reading.nearestMidi,
+          detectedFreqHz: Math.round(reading.frequency * 10) / 10,
+          clarity: reading.clarity,
+          db: Math.round(reading.db * 10) / 10,
+          centsOff: roundedCents,
+          timingOffsetMs,
+          verdict: 'close',
+          reasonEs: 'Nota correcta, levanta un poco la palma para dejarla abrir en el acento.',
+          octaveShieldTriggered,
+        };
+      }
+      return {
+        timestampMs: now,
+        stepIndex: target.stepIndex,
+        expectedLabel: target.label,
+        expectedMidi: target.midi,
+        detectedLabel,
+        detectedMidi: reading.nearestMidi,
+        detectedFreqHz: Math.round(reading.frequency * 10) / 10,
+        clarity: reading.clarity,
+        db: Math.round(reading.db * 10) / 10,
+        centsOff: roundedCents,
+        timingOffsetMs,
+        verdict: 'correct',
+        reasonEs: target.palmMuteExpected
+          ? 'Palm Mute limpio y apretado.'
+          : 'Nota abierta con buena resonancia.',
+        octaveShieldTriggered,
+      };
+    }
+
+    // 3. Check Timing in Play-Along mode
     if (timingOffsetMs !== null && Math.abs(timingOffsetMs) > profile.timingWindowMs) {
       const dir = timingOffsetMs > 0 ? 'tarde' : 'temprano';
       return {
@@ -285,7 +415,7 @@ function evaluateChordReading(
     const val = reading.chroma[pc] ?? 0;
     if (pcs.includes(pc)) {
       targetEnergy += val;
-      if (val >= 0.36) matchedTones++;
+      if (val >= 0.34) matchedTones++;
     } else {
       otherEnergy += val;
     }
@@ -296,8 +426,9 @@ function evaluateChordReading(
   const ratio = avgTarget / Math.max(0.08, avgOther);
   const detectedRootPc = ((reading.nearestMidi % 12) + 12) % 12;
   const rootMatches = reading.frequency > 0 && pcs.includes(detectedRootPc);
+  const minTones = Math.min(2, pcs.length);
 
-  if ((matchedTones >= 2 && ratio >= 1.35) || (rootMatches && matchedTones >= 2)) {
+  if ((matchedTones >= minTones && ratio >= 1.3) || (rootMatches && matchedTones >= minTones)) {
     const timingLate = timingOffsetMs !== null && Math.abs(timingOffsetMs) > profile.timingWindowMs;
     return {
       timestampMs: reading.timestampMs,
@@ -314,7 +445,7 @@ function evaluateChordReading(
       verdict: timingLate ? 'close' : 'correct',
       reasonEs: timingLate
         ? `Acorde ${target.label} reconocido, ajusta el tiempo (${timingOffsetMs! > 0 ? '+' : ''}${timingOffsetMs} ms).`
-        : `Acorde ${target.label} claro (${matchedTones} notas del acorde detectadas).`,
+        : `Acorde ${target.label} limpio (${matchedTones} notas detectadas).`,
       octaveShieldTriggered: false,
     };
   }
@@ -332,20 +463,11 @@ function evaluateChordReading(
     centsOff: 0,
     timingOffsetMs,
     verdict: 'uncertain',
-    reasonEs: 'Rasgueo complejo o cuerda apagada — marcado como "?" para evitar falso error.',
+    reasonEs: 'Rasgueo complejo o cuerda apagada — marcado "?" para evitar falso error.',
     octaveShieldTriggered: false,
   };
 }
 
-/**
- * Stateful guitar onset & sustain-tail guard.
- *
- * Eliminates the two largest real-world sources of false errors on electric guitar:
- * 1. Sustain bleed: after passing step N (e.g. open E2), the ringing E2 tail is ignored
- *    on step N+1 until either a fresh pluck attack occurs or the pitch changes cleanly.
- * 2. Duplicate spam: holding a single note latches its MIDI pitch so one pluck triggers
- *    exactly one evaluation instead of 5 repeated verdicts while the string decays.
- */
 export class LiveNoteStabilizer {
   private lastMidi = -1;
   private stableCount = 0;
@@ -365,10 +487,6 @@ export class LiveNoteStabilizer {
     this.suppressedTailMidi = null;
   }
 
-  /**
-   * Call immediately after advancing to the next step so the still-ringing
-   * sustain tail of the just-passed string cannot trigger false errors on the new step.
-   */
   acknowledgeStepAdvance(previousMidi: number, nowMs: number): void {
     this.suppressedTailMidi = previousMidi;
     this.latchedMidi = previousMidi;
@@ -376,13 +494,12 @@ export class LiveNoteStabilizer {
     this.lastTriggerAt = nowMs;
   }
 
-  shouldEvaluate(reading: PitchReading, profile: CalibrationProfile, minIntervalMs = 240): boolean {
+  shouldEvaluate(reading: PitchReading, profile: CalibrationProfile, minIntervalMs = 210): boolean {
     const now = reading.timestampMs;
     const dbJump = reading.db - this.prevDb;
-    const isFreshPluck = dbJump >= 4.5 && reading.db > profile.noiseFloorDb + 3;
+    const isFreshPluck = dbJump >= 4.2 && reading.db > profile.noiseFloorDb + 3;
     this.prevDb = reading.db;
 
-    // Fresh pick attack clears sustain latch & starts 30ms transient skip
     if (isFreshPluck) {
       this.attackStartedAt = now;
       this.stableCount = 0;
@@ -390,7 +507,6 @@ export class LiveNoteStabilizer {
       this.suppressedTailMidi = null;
     }
 
-    // Silence clears all latches cleanly
     if (!reading.hasSignal || reading.db < profile.noiseFloorDb) {
       this.stableCount = 0;
       this.lastMidi = -1;
@@ -399,8 +515,7 @@ export class LiveNoteStabilizer {
       return false;
     }
 
-    // Skip initial 30 ms pick scrape / fret click transient
-    if (now - this.attackStartedAt < 30) {
+    if (now - this.attackStartedAt < 28) {
       return false;
     }
 
@@ -410,12 +525,10 @@ export class LiveNoteStabilizer {
 
     const currentMidi = reading.nearestMidi;
 
-    // Ignore decaying sustain tail of previous step OR already-judged held note
     if (currentMidi > 0 && (currentMidi === this.suppressedTailMidi || currentMidi === this.latchedMidi)) {
       return false;
     }
 
-    // Moving to a different stable pitch releases any previous sustain suppression
     if (currentMidi > 0 && currentMidi !== this.suppressedTailMidi) {
       this.suppressedTailMidi = null;
     }
@@ -438,9 +551,6 @@ export class LiveNoteStabilizer {
   }
 }
 
-/**
- * Continuous False-Error Auditor.
- */
 export function analyzeFalseErrorAudit(
   events: AuditEvent[],
   profile: CalibrationProfile,
@@ -491,9 +601,9 @@ export function analyzeFalseErrorAudit(
       recommendations.push({
         id: 'latency-drift',
         title: `Compensar latencia de interfaz (${suggestedOffset} ms)`,
-        explanation: `Tus notas llegan en promedio ${avgTimingOffsetMs > 0 ? `+${avgTimingOffsetMs}` : avgTimingOffsetMs} ms respecto al pulso. Ajustar la compensación evita marcas injustas de tiempo.`,
+        explanation: `Tus notas llegan en promedio ${avgTimingOffsetMs > 0 ? `+${avgTimingOffsetMs}` : avgTimingOffsetMs} ms respecto al pulso.`,
         patch: { latencyOffsetMs: suggestedOffset },
-        impactTag: 'Tiempo',
+        impactTag: 'TIEMPO',
       });
     }
   }
@@ -505,17 +615,17 @@ export function analyzeFalseErrorAudit(
       recommendations.push({
         id: 'raise-noise-floor',
         title: `Subir umbral de ruido a ${nextFloor} dB`,
-        explanation: `Hubo ${uncertainCount} lecturas dudosas cerca del ruido ambiente o zumbido de pastilla. Subir el piso reduce disparos fantasma.`,
+        explanation: `Hubo ${uncertainCount} lecturas dudosas cerca del zumbido de pastilla. Subir el piso evita disparos fantasma.`,
         patch: { noiseFloorDb: nextFloor },
-        impactTag: 'Señal limpia',
+        impactTag: 'SEÑAL',
       });
-    } else if (profile.minClarity > 0.68) {
+    } else if (profile.minClarity > 0.66) {
       recommendations.push({
         id: 'relax-clarity',
-        title: 'Suavizar umbral de claridad (68%)',
-        explanation: `Se detectaron ${uncertainCount} notas como dudosas. Bajar levemente la exigencia mantiene fluidez.`,
-        patch: { minClarity: 0.68 },
-        impactTag: 'Sensibilidad',
+        title: 'Suavizar umbral de claridad (66%)',
+        explanation: `Hubo ${uncertainCount} lecturas "?" (común en palm mute o Drop D/C). Bajar exigencia da mayor fluidez.`,
+        patch: { minClarity: 0.66 },
+        impactTag: 'SENSIBILIDAD',
       });
     }
   }
@@ -524,9 +634,9 @@ export function analyzeFalseErrorAudit(
     recommendations.push({
       id: 'finger-pressure-bias',
       title: 'Ampliar tolerancia de presión a ±50 cents',
-      explanation: `Tu afinación media está +${avgCentsBias} cents arriba (muy común al presionar fuerte los trastes 1–3). Ampliar el margen evita falsos avisos mientras relajas la mano.`,
+      explanation: `Afinación media +${avgCentsBias}¢ arriba (típico al presionar fuerte en trastes 1–3).`,
       patch: { pitchToleranceCents: 50, closeToleranceCents: 72 },
-      impactTag: 'Afinación',
+      impactTag: 'AFINACIÓN',
     });
   }
 
@@ -537,10 +647,9 @@ export function analyzeFalseErrorAudit(
       recommendations.push({
         id: 'enable-octave-shield',
         title: 'Activar Escudo de 2º Armónico',
-        explanation:
-          'Marcaste falsos errores causados por armónicos de octava en cuerdas graves (E/A/D). Activar el escudo corrige esto de inmediato.',
+        explanation: 'Marcaste falsos errores por armónicos de octava en cuerdas graves (Drop D / Drop C / Mi).',
         patch: { octaveHarmonicShield: true },
-        impactTag: 'Armónicos',
+        impactTag: 'ARMÓNICOS',
       });
     }
 
@@ -550,21 +659,20 @@ export function analyzeFalseErrorAudit(
       recommendations.push({
         id: 'stricter-error-gate',
         title: `Exigir ${Math.round(raisedClarity * 100)}% de claridad antes de marcar error`,
-        explanation: `Marcaste ${borderlineWrong.length} falso(s) error(es) en lecturas con claridad media. Exigir más certeza los convertirá en "?" sin penalizar.`,
+        explanation: `Marcaste ${borderlineWrong.length} falso(s) error(es) en lecturas con claridad media.`,
         patch: { minClarity: raisedClarity, minStableFrames: Math.min(5, profile.minStableFrames + 1) },
-        impactTag: 'Anti-falsos-errores',
+        impactTag: 'ANTI-ERROR',
       });
     }
 
-    // Always provide a stability-guard recommendation when user flags a false error not explained above
     if (recommendations.length === 0 && profile.minStableFrames < 5) {
       const nextFrames = Math.min(5, profile.minStableFrames + 1);
       recommendations.push({
         id: 'increase-stability-frames',
         title: `Subir estabilidad anti-transiente a ${nextFrames} frames`,
-        explanation: `Reportaste ${flaggedEvents.length} falso(s) error(es). Exigir ${nextFrames} lecturas estables consecutivas filtra resonancias simpáticas de cuerdas vecinas y cambios rápidos de dedo.`,
+        explanation: `Reportaste ${flaggedEvents.length} falso(s) error(es). Más frames consecutivos filtran resonancias de cuerdas vecinas.`,
         patch: { minStableFrames: nextFrames },
-        impactTag: 'Estabilidad',
+        impactTag: 'ESTABILIDAD',
       });
     }
   }

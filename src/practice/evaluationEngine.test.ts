@@ -15,6 +15,7 @@ function makeReading(overrides: Partial<PitchReading>): PitchReading {
     hasSignal: true,
     rms: 0.15,
     db: -18,
+    brightnessRatio: 0.34,
     frequency: midiToFrequency(40),
     clarity: 0.94,
     midi: 40,
@@ -30,7 +31,7 @@ function makeReading(overrides: Partial<PitchReading>): PitchReading {
   };
 }
 
-describe('Anti-False-Error Evaluation Engine', () => {
+describe('Anti-False-Error Evaluation Engine (Blues + Nu Metal + Pick)', () => {
   const profile = CALIBRATION_PRESETS.principiante;
   const targetE2: ExpectedTarget = {
     kind: 'note',
@@ -49,30 +50,80 @@ describe('Anti-False-Error Evaluation Engine', () => {
     expect(res.verdict).toBe('uncertain');
   });
 
-  it('activates octave-harmonic shield for 2nd-harmonic E3 when playing low E2 string', () => {
+  it('activates octave-harmonic shield for Drop C (C2 = 65.4 Hz) when 2nd harmonic C3 rings strongest', () => {
+    const targetC2: ExpectedTarget = {
+      kind: 'note',
+      stepIndex: 0,
+      label: 'Do2 · C6 T0 (Drop C)',
+      midi: 36,
+    };
     const harmonicReading = makeReading({
-      frequency: midiToFrequency(52),
-      midi: 52,
-      nearestMidi: 52,
+      frequency: midiToFrequency(48), // C3 (2nd harmonic of Drop C)
+      midi: 48,
+      nearestMidi: 48,
+      noteName: 'C',
+      noteNameEs: 'Do',
       octave: 3,
-      clarity: 0.92,
+      clarity: 0.91,
     });
-    const res = evaluateReading(harmonicReading, targetE2, profile);
+    const res = evaluateReading(harmonicReading, targetC2, profile);
     expect(res.verdict).toBe('correct');
     expect(res.octaveShieldTriggered).toBe(true);
   });
 
-  it('treats mild beginner finger pressure (+35 cents) as correct/close rather than wrong', () => {
-    const slightlySharpHz = midiToFrequency(40) * Math.pow(2, 35 / 1200);
-    const reading = makeReading({
-      frequency: slightlySharpHz,
-      midi: 40.35,
-      nearestMidi: 40,
-      cents: 35,
-      clarity: 0.91,
+  it('evaluates pick-accent dynamics (strong accent vs soft stroke) honestly', () => {
+    const accentTarget: ExpectedTarget = {
+      kind: 'pick-accent',
+      stepIndex: 0,
+      label: 'La2 · ACENTO >',
+      midi: 45,
+      dynamicTarget: 'accent',
+      baselineDb: -22,
+    };
+
+    const strongHit = makeReading({
+      frequency: midiToFrequency(45),
+      midi: 45,
+      nearestMidi: 45,
+      db: -16, // +6 dB above baseline
     });
-    const res = evaluateReading(reading, targetE2, profile);
-    expect(res.verdict).toBe('correct');
+    expect(evaluateReading(strongHit, accentTarget, profile).verdict).toBe('correct');
+
+    const weakHit = makeReading({
+      frequency: midiToFrequency(45),
+      midi: 45,
+      nearestMidi: 45,
+      db: -23, // too soft for accent -> '~ close', never harsh wrong
+    });
+    expect(evaluateReading(weakHit, accentTarget, profile).verdict).toBe('close');
+  });
+
+  it('evaluates Nu Metal palm-mute damping vs open ring honestly', () => {
+    const pmTarget: ExpectedTarget = {
+      kind: 'palm-mute',
+      stepIndex: 0,
+      label: 'Re2 · PM',
+      midi: 38,
+      palmMuteExpected: true,
+    };
+
+    const tightMuted = makeReading({
+      frequency: midiToFrequency(38),
+      midi: 38,
+      nearestMidi: 38,
+      brightnessRatio: 0.16,
+      clarity: 0.68, // palm mute slightly lowers clarity — still accepted!
+    });
+    expect(evaluateReading(tightMuted, pmTarget, profile).verdict).toBe('correct');
+
+    const openRing = makeReading({
+      frequency: midiToFrequency(38),
+      midi: 38,
+      nearestMidi: 38,
+      brightnessRatio: 0.42, // too bright / unmuted -> '~ close' coaching hint
+      clarity: 0.92,
+    });
+    expect(evaluateReading(openRing, pmTarget, profile).verdict).toBe('close');
   });
 
   it('confirms a clear wrong fret with helpful semitone hint', () => {
@@ -91,24 +142,20 @@ describe('Anti-False-Error Evaluation Engine', () => {
 
   it('ignores decaying sustain tail after advancing step and prevents duplicate spam on held note', () => {
     const stab = new LiveNoteStabilizer();
-    // Initial pluck of E2 (MIDI 40)
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1000, db: -18, nearestMidi: 40 }), profile)).toBe(false);
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1040, db: -19, nearestMidi: 40 }), profile)).toBe(false);
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1060, db: -20, nearestMidi: 40 }), profile)).toBe(false);
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1080, db: -21, nearestMidi: 40 }), profile)).toBe(true);
 
-    // Step advances to A2 (MIDI 45); decaying E2 tail must NOT fire false errors!
     stab.acknowledgeStepAdvance(40, 1080);
     for (let t = 1350; t <= 1800; t += 40) {
       expect(stab.shouldEvaluate(makeReading({ timestampMs: t, db: -26, nearestMidi: 40 }), profile)).toBe(false);
     }
 
-    // Playing a new note A2 (MIDI 45) fires ONCE, then latches so sustain does not duplicate
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1900, db: -17, nearestMidi: 45 }), profile)).toBe(false);
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1940, db: -18, nearestMidi: 45 }), profile)).toBe(false);
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1960, db: -19, nearestMidi: 45 }), profile)).toBe(false);
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 1980, db: -20, nearestMidi: 45 }), profile)).toBe(true);
-    // Still ringing A2 should NOT re-fire
     expect(stab.shouldEvaluate(makeReading({ timestampMs: 2300, db: -24, nearestMidi: 45 }), profile)).toBe(false);
   });
 

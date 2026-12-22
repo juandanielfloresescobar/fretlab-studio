@@ -1,14 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookmarkPlus, Download, Play, Save, Trash2, Waves } from 'lucide-react';
+import { BookmarkPlus, Download, Play, Save, Trash2 } from 'lucide-react';
 import { ampEngine, type RecordedTake } from '../audio/ampEngine';
 import type { CabinetType, ReverbType } from '../audio/cabinetIR';
-import { BEGINNER_CHORDS, fretToMidi } from '../audio/musicTheory';
-import { AMP_PRESETS, type AmpPreset, type AmpSettings, type DriveType } from '../audio/presets';
+import { BEGINNER_CHORDS, fretToMidi, getTuningById } from '../audio/musicTheory';
+import {
+  AMP_PRESETS,
+  type AmpPreset,
+  type AmpSettings,
+  type DriveType,
+  type PresetBank,
+} from '../audio/presets';
 import { ChromaticTuner } from './ChromaticTuner';
 import { FretboardSvg } from './FretboardSvg';
 import { RotaryKnob } from './RotaryKnob';
+import type { StudioTheme } from './StudioTopBar';
 
 interface AmpRackViewProps {
+  theme: StudioTheme;
+  activeBank: PresetBank;
+  onSelectBank: (bank: PresetBank) => void;
   settings: AmpSettings;
   customPresets: AmpPreset[];
   noiseFloorDb: number;
@@ -21,22 +31,27 @@ interface AmpRackViewProps {
   onDeleteCustomPreset: (id: string) => void;
 }
 
-const CABINET_LABELS: Array<{ id: CabinetType; label: string }> = [
-  { id: 'tweed-1x12', label: '1x12 Tweed' },
-  { id: 'british-2x12', label: '2x12 British' },
-  { id: 'modern-4x12', label: '4x12 Modern' },
-  { id: 'acoustic-body', label: 'Cuerpo Acústico' },
-  { id: 'bypass', label: 'Bypass (Directo)' },
+const CABINET_OPTIONS: Array<{ id: CabinetType; label: string }> = [
+  { id: 'blues-2x10', label: 'Blues 2x10' },
+  { id: 'tweed-1x12', label: 'Tweed 1x12' },
+  { id: 'british-2x12', label: 'British 2x12' },
+  { id: 'recto-4x12', label: 'Recto 4x12 (Nu Metal)' },
+  { id: 'modern-4x12', label: 'Modern 4x12' },
+  { id: 'bypass', label: 'Bypass' },
 ];
 
-const DRIVE_LABELS: Array<{ id: DriveType; label: string }> = [
+const DRIVE_OPTIONS: Array<{ id: DriveType; label: string }> = [
   { id: 'clean', label: 'Limpio' },
   { id: 'tube', label: 'Tubo' },
   { id: 'crunch', label: 'Crunch' },
   { id: 'high-gain', label: 'High-Gain' },
+  { id: 'nu-metal', label: 'Nu Metal' },
 ];
 
 export const AmpRackView: React.FC<AmpRackViewProps> = ({
+  theme,
+  activeBank,
+  onSelectBank,
   settings,
   customPresets,
   noiseFloorDb,
@@ -48,42 +63,45 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
   onSaveCustomPreset,
   onDeleteCustomPreset,
 }) => {
-  const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [savingName, setSavingName] = useState('');
   const [showSaveBox, setShowSaveBox] = useState(false);
+  const [savingName, setSavingName] = useState('');
+  const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const themeRef = useRef(theme);
+
+  useEffect(() => {
+    themeRef.current = theme;
+  }, [theme]);
 
   const patch = (partial: Partial<AmpSettings>) => {
     onChangeSettings({ ...settings, ...partial });
   };
 
-  // Real-time 60fps Pre-FX oscilloscope
+  // Monochrome 60fps Pre-FX oscilloscope
   useEffect(() => {
     let rafId = 0;
-
     const renderScope = () => {
       const canvas = scopeCanvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
+          const isDark = themeRef.current === 'dark';
           const w = canvas.width;
           const h = canvas.height;
           const tel = ampEngine.readTelemetry();
           const buf = tel.waveform;
 
-          ctx.fillStyle = '#0d0f13';
+          ctx.fillStyle = isDark ? '#050505' : '#ececec';
           ctx.fillRect(0, 0, w, h);
 
-          // Center hairline
-          ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+          ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, h / 2);
           ctx.lineTo(w, h / 2);
           ctx.stroke();
 
-          // Signal trace
-          ctx.strokeStyle = tel.isClipping ? '#ec5d5d' : '#e69536';
-          ctx.lineWidth = 1.75;
+          ctx.strokeStyle = isDark ? '#ffffff' : '#0a0a0a';
+          ctx.lineWidth = tel.isClipping ? 2.4 : 1.5;
           ctx.beginPath();
           const slice = w / buf.length;
           for (let i = 0; i < buf.length; i++) {
@@ -97,45 +115,71 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
       }
       rafId = requestAnimationFrame(renderScope);
     };
-
     rafId = requestAnimationFrame(renderScope);
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  const allPresets = [...AMP_PRESETS, ...customPresets];
+  const visiblePresets =
+    activeBank === 'Personal'
+      ? customPresets
+      : AMP_PRESETS.filter((p) => p.bank === activeBank);
 
   const handlePluckChord = (chordKey: keyof typeof BEGINNER_CHORDS) => {
     const ch = BEGINNER_CHORDS[chordKey];
+    const tuning = getTuningById(tuningId);
     const midis: number[] = [];
     ch.frets.forEach((fret, idx) => {
       if (fret !== null) {
-        const strNum = 6 - idx;
-        midis.push(fretToMidi(strNum, fret));
+        midis.push(fretToMidi(6 - idx, fret, tuning));
       }
     });
-    void ampEngine.playDemoChord(midis, 0.72, 2.0);
+    void ampEngine.playDemoChord(midis, 0.72, 1.9);
   };
 
   return (
-    <div className="studio-grid-amp">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {/* Main Amp Chassis */}
-        <section className="chassis-panel" aria-label="Amplificador y presets">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Amplificador de Guitarra &amp; Gabinete IR</h2>
-              <p className="panel-subtitle">
-                Procesamiento en vivo con saturación valvular 4x oversampling y simulación de parlante
-              </p>
+    <div className="view-grid-amp">
+      {/* Left Main Amp Column: Presets + Amp Head + 5 Stompboxes + Test Fretboard */}
+      <div className="col-stack">
+        {/* Preset Banks (Blues [1–5] · Nu Metal [6–0] · Personal) */}
+        <section className="panel" aria-label="Bancos de presets Blues y Nu Metal">
+          <div className="panel-head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h2 className="panel-title">Presets</h2>
+              <div className="segmented" role="group" aria-label="Banco de sonido">
+                <button
+                  id="bank-blues"
+                  type="button"
+                  className={activeBank === 'Blues' ? 'active' : ''}
+                  onClick={() => onSelectBank('Blues')}
+                >
+                  Blues [1–5]
+                </button>
+                <button
+                  id="bank-numetal"
+                  type="button"
+                  className={activeBank === 'Nu Metal' ? 'active' : ''}
+                  onClick={() => onSelectBank('Nu Metal')}
+                >
+                  Nu Metal [6–0]
+                </button>
+                <button
+                  id="bank-personal"
+                  type="button"
+                  className={activeBank === 'Personal' ? 'active' : ''}
+                  onClick={() => onSelectBank('Personal')}
+                >
+                  Mis Tonos ({customPresets.length})
+                </button>
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               {showSaveBox ? (
                 <>
                   <input
-                    id="input-preset-name"
                     className="field-input"
-                    style={{ width: 170, height: 30 }}
-                    placeholder="Nombre del preset..."
+                    style={{ width: 148, height: 24 }}
+                    placeholder="Nombre del tono..."
                     value={savingName}
                     onChange={(e) => setSavingName(e.target.value)}
                     onKeyDown={(e) => {
@@ -143,89 +187,100 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
                         onSaveCustomPreset(savingName);
                         setSavingName('');
                         setShowSaveBox(false);
+                        onSelectBank('Personal');
                       }
                     }}
                   />
                   <button
                     type="button"
-                    className="btn btn-sm btn-primary"
+                    className="btn btn-xs btn-inv"
                     onClick={() => {
                       if (!savingName.trim()) return;
                       onSaveCustomPreset(savingName);
                       setSavingName('');
                       setShowSaveBox(false);
+                      onSelectBank('Personal');
                     }}
                   >
-                    <Save size={13} /> Guardar
+                    <Save size={11} /> Guardar
                   </button>
                 </>
               ) : (
                 <button
-                  id="btn-open-save-preset"
                   type="button"
-                  className="btn btn-sm btn-ghost"
+                  className="btn btn-xs btn-ghost"
                   onClick={() => setShowSaveBox(true)}
                 >
-                  <BookmarkPlus size={14} /> Guardar mi tono
+                  <BookmarkPlus size={12} /> Guardar tono
                 </button>
               )}
             </div>
           </div>
 
-          {/* Preset Strip */}
-          <div className="preset-strip" role="list" aria-label="Presets de amplificador">
-            {allPresets.map((preset) => {
-              const isCustom = preset.id.startsWith('custom-');
-              const isActive = settings.presetId === preset.id;
-              return (
-                <div key={preset.id} style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className={`preset-chip ${isActive ? 'active' : ''}`}
-                    onClick={() => onApplyPreset(preset)}
-                    title={preset.description}
-                  >
-                    <span className="preset-chip-cat">{preset.category}</span>
-                    <span className="preset-chip-name">{preset.name}</span>
-                  </button>
-                  {isCustom && (
+          {visiblePresets.length === 0 ? (
+            <div className="mono" style={{ padding: '10px 4px' }}>
+              Aún no guardaste tonos propios. Ajusta las perillas y pulsa "Guardar tono".
+            </div>
+          ) : (
+            <div className="preset-grid">
+              {visiblePresets.map((preset) => {
+                const isActive = settings.presetId === preset.id;
+                const isCustom = preset.bank === 'Personal';
+                return (
+                  <div key={preset.id} style={{ position: 'relative', minWidth: 0 }}>
                     <button
                       type="button"
-                      onClick={() => onDeleteCustomPreset(preset.id)}
-                      aria-label={`Eliminar preset ${preset.name}`}
-                      style={{
-                        position: 'absolute',
-                        top: 6,
-                        right: 6,
-                        border: 'none',
-                        background: 'transparent',
-                        color: 'var(--text-muted)',
-                        padding: 2,
-                      }}
+                      className={`preset-btn ${isActive ? 'active' : ''}`}
+                      title={preset.description}
+                      onClick={() => onApplyPreset(preset)}
                     >
-                      <Trash2 size={12} />
+                      <div className="preset-meta">
+                        <span>{preset.bank}</span>
+                        <span>{preset.shortcut ? `[${preset.shortcut}]` : '★'}</span>
+                      </div>
+                      <div className="preset-name">{preset.name}</div>
                     </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    {isCustom && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCustomPreset(preset.id)}
+                        aria-label={`Eliminar ${preset.name}`}
+                        style={{
+                          position: 'absolute',
+                          top: 4,
+                          right: 4,
+                          border: 'none',
+                          background: 'transparent',
+                          color: isActive ? 'var(--inv-fg)' : 'var(--fg-muted)',
+                          padding: 2,
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-          {/* Amp Head Faceplate */}
+        {/* Amp Head + Knobs */}
+        <section className="panel" aria-label="Cabezal de amplificador">
           <div className="amp-faceplate">
-            <div className="amp-options-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   id="btn-toggle-drive"
                   type="button"
                   className="pedal-toggle"
                   onClick={() => patch({ driveEnabled: !settings.driveEnabled })}
                 >
-                  <span className={`led-dot ${settings.driveEnabled ? 'on' : ''}`} />
-                  <span>Overdrive / Canal</span>
+                  <span className={`led ${settings.driveEnabled ? 'on' : ''}`} />
+                  <span>CANAL</span>
                 </button>
-                <div className="segmented" role="group" aria-label="Tipo de canal">
-                  {DRIVE_LABELS.map((d) => (
+                <div className="segmented" role="group" aria-label="Tipo de saturación">
+                  {DRIVE_OPTIONS.map((d) => (
                     <button
                       key={d.id}
                       type="button"
@@ -236,19 +291,26 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
                     </button>
                   ))}
                 </div>
+                <button
+                  id="btn-tight-cut"
+                  type="button"
+                  className={`btn btn-xs ${settings.tightLowCut ? 'btn-inv' : 'btn-ghost'}`}
+                  onClick={() => patch({ tightLowCut: !settings.tightLowCut })}
+                  title="Pre-filtro 145 Hz para mantener graves apretados en Palm Mute (Drop D / Drop C)"
+                >
+                  TIGHT CUT
+                </button>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="section-label" style={{ margin: 0 }}>
-                  Gabinete IR:
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="section-kicker">IR:</span>
                 <select
                   id="select-cabinet-ir"
                   className="io-select"
                   value={settings.cabinet}
                   onChange={(e) => patch({ cabinet: e.target.value as CabinetType })}
                 >
-                  {CABINET_LABELS.map((c) => (
+                  {CABINET_OPTIONS.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.label}
                     </option>
@@ -257,7 +319,7 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
               </div>
             </div>
 
-            <div className="amp-knobs-row">
+            <div className="knobs-row">
               <RotaryKnob
                 id="knob-input"
                 label="Entrada"
@@ -276,7 +338,7 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
                 min={0}
                 max={100}
                 step={1}
-                defaultValue={25}
+                defaultValue={30}
                 unit="%"
                 disabled={!settings.driveEnabled && settings.driveType === 'clean'}
                 onChange={(v) => patch({ drive: v })}
@@ -289,7 +351,7 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
                 max={12}
                 step={0.5}
                 defaultValue={0}
-                unit=" dB"
+                unit="dB"
                 onChange={(v) => patch({ bass: v })}
               />
               <RotaryKnob
@@ -300,7 +362,7 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
                 max={12}
                 step={0.5}
                 defaultValue={0}
-                unit=" dB"
+                unit="dB"
                 onChange={(v) => patch({ mid: v })}
               />
               <RotaryKnob
@@ -311,7 +373,7 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
                 max={12}
                 step={0.5}
                 defaultValue={0}
-                unit=" dB"
+                unit="dB"
                 onChange={(v) => patch({ treble: v })}
               />
               <RotaryKnob
@@ -327,255 +389,184 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
               />
             </div>
           </div>
+        </section>
 
-          {/* Pedalboard Strip */}
-          <div className="pedalboard-grid">
-            {/* Noise Gate */}
-            <div className={`pedal-box ${settings.gateEnabled ? 'enabled' : ''}`}>
-              <div className="pedal-head">
-                <button
-                  id="toggle-gate"
-                  type="button"
-                  className="pedal-toggle"
-                  onClick={() => patch({ gateEnabled: !settings.gateEnabled })}
-                >
-                  <span className={`led-dot ${settings.gateEnabled ? 'on' : ''}`} />
-                  <span>Noise Gate</span>
-                </button>
-                <span className="mono-stat">Worklet</span>
-              </div>
-              <div className="pedal-knobs">
-                <RotaryKnob
-                  id="knob-gate-thresh"
-                  label="Umbral"
-                  value={settings.gateThresholdDb}
-                  min={-75}
-                  max={-24}
-                  step={1}
-                  defaultValue={-54}
-                  unit=" dB"
-                  disabled={!settings.gateEnabled}
-                  onChange={(v) => patch({ gateThresholdDb: v })}
-                />
-              </div>
+        {/* Compact 5-Pedal Stompbox Row */}
+        <section className="pedal-strip" aria-label="Pedalera de efectos">
+          <div className={`pedal-card ${settings.gateEnabled ? 'enabled' : ''}`}>
+            <div className="pedal-head">
+              <button type="button" className="pedal-toggle" onClick={() => patch({ gateEnabled: !settings.gateEnabled })}>
+                <span className={`led ${settings.gateEnabled ? 'on' : ''}`} />
+                <span>GATE</span>
+              </button>
+              <span className="mono">{settings.gateThresholdDb}dB</span>
             </div>
+            <input
+              type="range"
+              className="bw-slider"
+              min={-75}
+              max={-24}
+              value={settings.gateThresholdDb}
+              disabled={!settings.gateEnabled}
+              onChange={(e) => patch({ gateThresholdDb: Number(e.target.value) })}
+              aria-label="Umbral Noise Gate"
+            />
+          </div>
 
-            {/* Compressor */}
-            <div className={`pedal-box ${settings.compEnabled ? 'enabled' : ''}`}>
-              <div className="pedal-head">
-                <button
-                  id="toggle-comp"
-                  type="button"
-                  className="pedal-toggle"
-                  onClick={() => patch({ compEnabled: !settings.compEnabled })}
-                >
-                  <span className={`led-dot ${settings.compEnabled ? 'on' : ''}`} />
-                  <span>Compresor</span>
-                </button>
-                <span className="mono-stat">Sustain</span>
-              </div>
-              <div className="pedal-knobs">
-                <RotaryKnob
-                  id="knob-comp-amt"
-                  label="Nivel"
-                  value={settings.compAmount}
-                  min={0}
-                  max={100}
-                  step={1}
-                  defaultValue={35}
-                  unit="%"
-                  disabled={!settings.compEnabled}
-                  onChange={(v) => patch({ compAmount: v })}
-                />
-              </div>
+          <div className={`pedal-card ${settings.compEnabled ? 'enabled' : ''}`}>
+            <div className="pedal-head">
+              <button type="button" className="pedal-toggle" onClick={() => patch({ compEnabled: !settings.compEnabled })}>
+                <span className={`led ${settings.compEnabled ? 'on' : ''}`} />
+                <span>COMP</span>
+              </button>
+              <span className="mono">{settings.compAmount}%</span>
             </div>
+            <input
+              type="range"
+              className="bw-slider"
+              min={0}
+              max={100}
+              value={settings.compAmount}
+              disabled={!settings.compEnabled}
+              onChange={(e) => patch({ compAmount: Number(e.target.value) })}
+              aria-label="Nivel Compresor"
+            />
+          </div>
 
-            {/* Chorus */}
-            <div className={`pedal-box ${settings.chorusEnabled ? 'enabled' : ''}`}>
-              <div className="pedal-head">
-                <button
-                  id="toggle-chorus"
-                  type="button"
-                  className="pedal-toggle"
-                  onClick={() => patch({ chorusEnabled: !settings.chorusEnabled })}
-                >
-                  <span className={`led-dot ${settings.chorusEnabled ? 'on' : ''}`} />
-                  <span>Chorus</span>
-                </button>
-                <span className="mono-stat">Mod</span>
-              </div>
-              <div className="pedal-knobs">
-                <RotaryKnob
-                  id="knob-chorus-mix"
-                  label="Mezcla"
-                  value={settings.chorusMix}
-                  min={0}
-                  max={100}
-                  step={1}
-                  defaultValue={30}
-                  unit="%"
-                  disabled={!settings.chorusEnabled}
-                  onChange={(v) => patch({ chorusMix: v })}
-                />
-              </div>
+          <div className={`pedal-card ${settings.chorusEnabled ? 'enabled' : ''}`}>
+            <div className="pedal-head">
+              <button type="button" className="pedal-toggle" onClick={() => patch({ chorusEnabled: !settings.chorusEnabled })}>
+                <span className={`led ${settings.chorusEnabled ? 'on' : ''}`} />
+                <span>CHORUS</span>
+              </button>
+              <span className="mono">{settings.chorusMix}%</span>
             </div>
+            <input
+              type="range"
+              className="bw-slider"
+              min={0}
+              max={100}
+              value={settings.chorusMix}
+              disabled={!settings.chorusEnabled}
+              onChange={(e) => patch({ chorusMix: Number(e.target.value) })}
+              aria-label="Mezcla Chorus"
+            />
+          </div>
 
-            {/* Delay */}
-            <div className={`pedal-box ${settings.delayEnabled ? 'enabled' : ''}`}>
-              <div className="pedal-head">
-                <button
-                  id="toggle-delay"
-                  type="button"
-                  className="pedal-toggle"
-                  onClick={() => patch({ delayEnabled: !settings.delayEnabled })}
-                >
-                  <span className={`led-dot ${settings.delayEnabled ? 'on' : ''}`} />
-                  <span>Delay</span>
-                </button>
-                <span className="mono-stat">Eco</span>
-              </div>
-              <div className="pedal-knobs">
-                <RotaryKnob
-                  id="knob-delay-time"
-                  label="Tiempo"
-                  value={settings.delayTimeMs}
-                  min={90}
-                  max={720}
-                  step={10}
-                  defaultValue={340}
-                  unit="ms"
-                  disabled={!settings.delayEnabled}
-                  onChange={(v) => patch({ delayTimeMs: v })}
-                />
-                <RotaryKnob
-                  id="knob-delay-mix"
-                  label="Mezcla"
-                  value={settings.delayMix}
-                  min={0}
-                  max={70}
-                  step={1}
-                  defaultValue={24}
-                  unit="%"
-                  disabled={!settings.delayEnabled}
-                  onChange={(v) => patch({ delayMix: v })}
-                />
-              </div>
+          <div className={`pedal-card ${settings.delayEnabled ? 'enabled' : ''}`}>
+            <div className="pedal-head">
+              <button type="button" className="pedal-toggle" onClick={() => patch({ delayEnabled: !settings.delayEnabled })}>
+                <span className={`led ${settings.delayEnabled ? 'on' : ''}`} />
+                <span>DELAY</span>
+              </button>
+              <span className="mono">{settings.delayTimeMs}ms</span>
             </div>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <input
+                type="range"
+                className="bw-slider"
+                style={{ width: '50%' }}
+                min={90}
+                max={720}
+                step={10}
+                value={settings.delayTimeMs}
+                disabled={!settings.delayEnabled}
+                onChange={(e) => patch({ delayTimeMs: Number(e.target.value) })}
+                aria-label="Tiempo Delay"
+              />
+              <input
+                type="range"
+                className="bw-slider"
+                style={{ width: '50%' }}
+                min={0}
+                max={70}
+                value={settings.delayMix}
+                disabled={!settings.delayEnabled}
+                onChange={(e) => patch({ delayMix: Number(e.target.value) })}
+                aria-label="Mezcla Delay"
+              />
+            </div>
+          </div>
 
-            {/* Reverb */}
-            <div className={`pedal-box ${settings.reverbEnabled ? 'enabled' : ''}`}>
-              <div className="pedal-head">
-                <button
-                  id="toggle-reverb"
-                  type="button"
-                  className="pedal-toggle"
-                  onClick={() => patch({ reverbEnabled: !settings.reverbEnabled })}
-                >
-                  <span className={`led-dot ${settings.reverbEnabled ? 'on' : ''}`} />
-                  <span>Reverb</span>
-                </button>
-                <select
-                  className="io-select"
-                  style={{ height: 24, fontSize: 11, padding: '0 6px' }}
-                  value={settings.reverbType}
-                  onChange={(e) => patch({ reverbType: e.target.value as ReverbType })}
-                  aria-label="Tipo de reverb"
-                >
-                  <option value="room">Room</option>
-                  <option value="spring">Spring</option>
-                  <option value="hall">Hall</option>
-                </select>
-              </div>
-              <div className="pedal-knobs">
-                <RotaryKnob
-                  id="knob-reverb-mix"
-                  label="Espacio"
-                  value={settings.reverbMix}
-                  min={0}
-                  max={75}
-                  step={1}
-                  defaultValue={24}
-                  unit="%"
-                  disabled={!settings.reverbEnabled}
-                  onChange={(v) => patch({ reverbMix: v })}
-                />
-              </div>
+          <div className={`pedal-card ${settings.reverbEnabled ? 'enabled' : ''}`}>
+            <div className="pedal-head">
+              <button type="button" className="pedal-toggle" onClick={() => patch({ reverbEnabled: !settings.reverbEnabled })}>
+                <span className={`led ${settings.reverbEnabled ? 'on' : ''}`} />
+                <span>REVERB</span>
+              </button>
+              <select
+                className="io-select"
+                style={{ height: 20, fontSize: 10, padding: '0 4px' }}
+                value={settings.reverbType}
+                onChange={(e) => patch({ reverbType: e.target.value as ReverbType })}
+                aria-label="Tipo de reverb"
+              >
+                <option value="spring">Spring</option>
+                <option value="room">Room</option>
+                <option value="hall">Hall</option>
+              </select>
             </div>
+            <input
+              type="range"
+              className="bw-slider"
+              min={0}
+              max={75}
+              value={settings.reverbMix}
+              disabled={!settings.reverbEnabled}
+              onChange={(e) => patch({ reverbMix: Number(e.target.value) })}
+              aria-label="Mezcla Reverb"
+            />
           </div>
         </section>
 
-        {/* Interactive Guitar Test Bed (works with or without Behringer plugged in) */}
-        <section className="chassis-panel" aria-label="Probador de tono sin guitarra">
-          <div className="panel-header" style={{ marginBottom: 10 }}>
-            <div>
-              <h2 className="panel-title">Probador de Tono (Diapasón Interactivo)</h2>
-              <p className="panel-subtitle">
-                Haz clic en cualquier traste o acorde para enviar una cuerda sintetizada por tu amplificador real y el afinador
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {(['Em', 'Am', 'G', 'D', 'C'] as const).map((ch) => (
-                <button
-                  key={ch}
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => handlePluckChord(ch)}
-                >
-                  <Play size={11} /> {ch}
+        {/* Bottom Compact Test Fretboard & Chord Audition */}
+        <section className="panel panel-flex" style={{ flex: 1 }} aria-label="Probador de tono interactivo">
+          <div className="panel-head">
+            <h2 className="panel-title">Probador de Tono (Clic en traste o acorde)</h2>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {(['E7', 'A7', 'B7', 'D5Drop', 'F5Drop', 'G5Drop'] as const).map((ch) => (
+                <button key={ch} type="button" className="btn btn-xs" onClick={() => handlePluckChord(ch)}>
+                  <Play size={9} /> {BEGINNER_CHORDS[ch].symbol.replace(' (Drop D)', '')}
                 </button>
               ))}
+              {takes.length > 0 && (
+                <a
+                  href={takes[0].url}
+                  download={`${takes[0].name.replace(/\s+/g, '_')}.wav`}
+                  className="btn btn-xs btn-inv"
+                >
+                  <Download size={10} /> {takes[0].name}
+                </a>
+              )}
             </div>
           </div>
 
           <FretboardSvg
+            compact
+            tuningId={tuningId}
             interactive
-            onPluckFret={(_str, _fret, midi) => {
-              void ampEngine.playDemoNote(midi, 0.78, 1.9);
-            }}
+            onPluckFret={(_s, _f, midi) => void ampEngine.playDemoNote(midi, 0.78, 1.8)}
           />
-
-          {takes.length > 0 && (
-            <div className="takes-strip">
-              <span className="section-label" style={{ margin: 0 }}>
-                Tus tomas grabadas:
-              </span>
-              {takes.slice(0, 3).map((take) => (
-                <div key={take.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <audio controls src={take.url} style={{ height: 30, maxWidth: 210 }} />
-                  <a
-                    href={take.url}
-                    download={`${take.name.replace(/\s+/g, '_')}.wav`}
-                    className="btn btn-sm btn-ghost"
-                  >
-                    <Download size={12} /> WAV
-                  </a>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
       </div>
 
-      {/* Right Column: Live Pre-FX Oscilloscope + Chromatic Tuner + Behringer Mac Guide */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* Right Column: Tuner + Live Scope */}
+      <div className="col-stack">
         <ChromaticTuner
           noiseFloorDb={noiseFloorDb}
           tuningId={tuningId}
           onTuningChange={onTuningChange}
         />
 
-        <section className="chassis-panel" aria-label="Osciloscopio de entrada">
-          <div className="panel-header" style={{ marginBottom: 8 }}>
-            <h2 className="panel-title">
-              <Waves size={15} color="var(--amber)" /> Señal Pre-FX en vivo
-            </h2>
-            <span className="mono-stat">Sin compresión de voz</span>
+        <section className="panel" aria-label="Osciloscopio de entrada">
+          <div className="panel-head" style={{ marginBottom: 5 }}>
+            <h2 className="panel-title">Señal Pre-FX</h2>
+            <span className="mono">48 kHz · Directo</span>
           </div>
-          <canvas ref={scopeCanvasRef} width={310} height={76} className="scope-canvas" />
-          <p className="panel-subtitle" style={{ marginTop: 10 }}>
-            <strong>Tip Behringer en Mac:</strong> si conectas la guitarra en la entrada <strong>INST 2</strong> (UM2 /
-            UMC22), selecciona <strong>Ch 2 · Inst</strong> arriba para eliminar el ruido del canal de micrófono y centrar
-            la señal en ambos auriculares.
+          <canvas ref={scopeCanvasRef} width={280} height={54} className="scope-canvas" />
+          <p className="mono" style={{ margin: '6px 0 0', lineHeight: 1.35 }}>
+            Behringer UM2/UMC22: usa <strong>Ch 2 · Inst</strong> si conectas en INST 2. Presets rápidos con teclas{' '}
+            <strong>1–5</strong> (Blues) y <strong>6–0</strong> (Nu Metal).
           </p>
         </section>
       </div>

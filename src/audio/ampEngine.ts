@@ -181,10 +181,10 @@ export class GuitarAmpEngine {
     this.inputBus = ctx.createGain();
     this.inputBus.gain.value = 1.0;
 
-    // === Branch A: Pre-FX Clean Analysis Bus ===
+    // === Branch A: Pre-FX Clean Analysis Bus (down to 52 Hz for Drop C) ===
     this.preFxHp = ctx.createBiquadFilter();
     this.preFxHp.type = 'highpass';
-    this.preFxHp.frequency.value = 65;
+    this.preFxHp.frequency.value = 52;
 
     this.preFxLp = ctx.createBiquadFilter();
     this.preFxLp.type = 'lowpass';
@@ -368,9 +368,10 @@ export class GuitarAmpEngine {
     // Pre-generate cabinet IRs + reverb IRs
     const cabTypes: Exclude<CabinetType, 'bypass'>[] = [
       'tweed-1x12',
+      'blues-2x10',
       'british-2x12',
+      'recto-4x12',
       'modern-4x12',
-      'acoustic-body',
     ];
     await Promise.all(
       cabTypes.map(async (t) => {
@@ -523,6 +524,9 @@ export class GuitarAmpEngine {
     this.compWet?.gain.setTargetAtTime(compWetVal, now, 0.015);
     this.compDry?.gain.setTargetAtTime(1 - compWetVal * 0.7, now, 0.015);
 
+    // Pre-drive Tight Low-Cut (145 Hz keeps Drop D / Drop C palm mutes crisp; 78 Hz keeps Blues warm)
+    this.preDriveHp?.frequency.setTargetAtTime(next.tightLowCut ? 145 : 78, now, 0.015);
+
     // Overdrive / Distortion
     if (this.waveShaper && this.drivePreGain && this.drivePostGain) {
       if (!next.driveEnabled || next.driveType === 'clean') {
@@ -533,13 +537,21 @@ export class GuitarAmpEngine {
         const amount = Math.max(5, next.drive);
         this.waveShaper.curve = createTubeDriveCurve(amount, next.driveType);
         const preBoost =
-          next.driveType === 'high-gain'
-            ? 2.2 + (amount / 100) * 8.0
-            : next.driveType === 'crunch'
-              ? 1.6 + (amount / 100) * 5.2
-              : 1.2 + (amount / 100) * 3.0;
+          next.driveType === 'nu-metal'
+            ? 2.8 + (amount / 100) * 10.5
+            : next.driveType === 'high-gain'
+              ? 2.2 + (amount / 100) * 8.0
+              : next.driveType === 'crunch'
+                ? 1.6 + (amount / 100) * 5.2
+                : 1.2 + (amount / 100) * 3.0;
         const postTrim =
-          next.driveType === 'high-gain' ? 0.34 : next.driveType === 'crunch' ? 0.46 : 0.62;
+          next.driveType === 'nu-metal'
+            ? 0.29
+            : next.driveType === 'high-gain'
+              ? 0.34
+              : next.driveType === 'crunch'
+                ? 0.46
+                : 0.62;
         this.drivePreGain.gain.setTargetAtTime(preBoost, now, 0.015);
         this.drivePostGain.gain.setTargetAtTime(postTrim, now, 0.015);
       }
@@ -727,6 +739,11 @@ export class GuitarAmpEngine {
     };
   }
 
+  getOutputBus(): { ctx: AudioContext; destination: AudioNode } | null {
+    if (!this.ctx || !this.safetyLimiter) return null;
+    return { ctx: this.ctx, destination: this.safetyLimiter };
+  }
+
   dispose(): void {
     this.rhythm.stop();
     this.disconnectInput();
@@ -739,29 +756,31 @@ export class GuitarAmpEngine {
 }
 
 /**
- * Generates an asymmetric tube-style saturation transfer curve.
- * Asymmetric clipping creates warm even-order harmonics typical of valve amps.
+ * Generates an asymmetric tube / recto saturation transfer curve.
  */
 function createTubeDriveCurve(amount: number, type: DriveType): Float32Array<ArrayBuffer> {
   const n = 2048;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
   const driveFactor =
-    type === 'high-gain'
-      ? 1 + (amount / 100) * 28
-      : type === 'crunch'
-        ? 1 + (amount / 100) * 14
-        : type === 'tube'
-          ? 1 + (amount / 100) * 7
-          : 1 + (amount / 100) * 1.6;
+    type === 'nu-metal'
+      ? 1 + (amount / 100) * 36
+      : type === 'high-gain'
+        ? 1 + (amount / 100) * 26
+        : type === 'crunch'
+          ? 1 + (amount / 100) * 14
+          : type === 'tube'
+            ? 1 + (amount / 100) * 7
+            : 1 + (amount / 100) * 1.6;
 
   for (let i = 0; i < n; i++) {
     const x = (i * 2) / n - 1;
-    // Slight DC asymmetry before tanh creates warm 2nd harmonic saturation
-    const biased = x * driveFactor + (type === 'clean' ? 0 : 0.08);
-    let y = Math.tanh(biased) - (type === 'clean' ? 0 : Math.tanh(0.08));
+    const biased = x * driveFactor + (type === 'clean' ? 0 : 0.09);
+    let y = Math.tanh(biased) - (type === 'clean' ? 0 : Math.tanh(0.09));
     if (type === 'high-gain') {
-      // Soft secondary stage tightens sustain
       y = Math.tanh(y * 1.45);
+    } else if (type === 'nu-metal') {
+      // Aggressive dual-stage rectifier clipping with tight symmetry for palm-mute chug
+      y = Math.tanh(y * 1.95);
     }
     curve[i] = Math.max(-1, Math.min(1, y));
   }

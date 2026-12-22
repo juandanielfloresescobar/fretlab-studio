@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import { ampEngine, type AudioDeviceOption, type RecordedTake } from './audio/ampEngine';
+import { getTuningById } from './audio/musicTheory';
 import {
   AMP_PRESETS,
   deleteCustomPreset,
@@ -8,12 +10,15 @@ import {
   type AmpPreset,
   type AmpSettings,
   type InputChannelMode,
+  type PresetBank,
 } from './audio/presets';
 import { AmpRackView } from './components/AmpRackView';
 import { FalseErrorAuditView } from './components/FalseErrorAuditView';
+import { JamLooperView } from './components/JamLooperView';
 import { PracticeView } from './components/PracticeView';
-import { StudioTopBar, type StudioTab } from './components/StudioTopBar';
+import { StudioTopBar, type StudioTab, type StudioTheme } from './components/StudioTopBar';
 import { TabsPlayerView } from './components/TabsPlayerView';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import {
   analyzeFalseErrorAudit,
   loadCalibrationProfile,
@@ -21,11 +26,30 @@ import {
   type AuditEvent,
   type CalibrationProfile,
 } from './practice/evaluationEngine';
+import {
+  getDailyRoutine,
+  loadProgress,
+  recordCleanPass,
+  type PracticeProgressState,
+} from './practice/progressStore';
+
+const THEME_STORAGE_KEY = 'fretlab_theme_v2';
+
+function loadInitialTheme(): StudioTheme {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<StudioTab>('amp');
+  const [theme, setTheme] = useState<StudioTheme>(() => loadInitialTheme());
+  const [showShortcuts, setShowShortcuts] = useState(false);
 
-  // Audio I/O state
+  // Audio I/O
   const [devices, setDevices] = useState<AudioDeviceOption[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [channelMode, setChannelMode] = useState<InputChannelMode>('mix');
@@ -33,39 +57,60 @@ export const App: React.FC = () => {
   const [isConnecting, setIsConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
 
-  // Amp settings & custom presets
+  // Rig state
   const [ampSettings, setAmpSettings] = useState<AmpSettings>(() => ({ ...AMP_PRESETS[0].settings }));
+  const [activeBank, setActiveBank] = useState<PresetBank>('Blues');
   const [customPresets, setCustomPresets] = useState<AmpPreset[]>(() => loadCustomPresets());
   const [tuningId, setTuningId] = useState('standard');
 
-  // WAV takes
+  // Metronome & WAV Recording
+  const [quickMetronomeOn, setQuickMetronomeOn] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [takes, setTakes] = useState<RecordedTake[]>([]);
 
-  // Anti-False-Error Calibration & Continuous Audit Log
+  // Practice Progress & Anti-False-Error Audit
+  const [progress, setProgress] = useState<PracticeProgressState>(() => loadProgress());
   const [calibration, setCalibration] = useState<CalibrationProfile>(() => loadCalibrationProfile());
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+
+  // Apply B&W theme attribute cleanly
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   const auditSummary = useMemo(
     () => analyzeFalseErrorAudit(auditEvents, calibration),
     [auditEvents, calibration],
   );
 
+  const allPresets = useMemo(() => [...AMP_PRESETS, ...customPresets], [customPresets]);
+  const activePresetName = useMemo(
+    () => allPresets.find((p) => p.id === ampSettings.presetId)?.name ?? 'Personalizado',
+    [allPresets, ampSettings.presetId],
+  );
+  const activeTuning = getTuningById(tuningId);
+  const dailyCompletedCount = useMemo(
+    () => getDailyRoutine(progress).filter((s) => s.done).length,
+    [progress],
+  );
+
   const refreshDevices = useCallback(async () => {
     try {
       const list = await ampEngine.listInputDevices();
       setDevices(list);
-      // Pre-highlight Behringer / USB interface if found and none selected
-      if (!selectedDeviceId) {
-        const preferred = list.find((d) => d.isBehringerOrInterface);
-        if (preferred) {
-          setSelectedDeviceId(preferred.deviceId);
-        }
+      const preferred = list.find((d) => d.isBehringerOrInterface);
+      if (preferred) {
+        setSelectedDeviceId((cur) => cur || preferred.deviceId);
       }
     } catch {
-      // ignore if permissions not yet granted
+      // ignore before permissions
     }
-  }, [selectedDeviceId]);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -75,13 +120,9 @@ export const App: React.FC = () => {
         if (!active) return;
         setDevices(list);
         const preferred = list.find((d) => d.isBehringerOrInterface);
-        if (preferred) {
-          setSelectedDeviceId((cur) => cur || preferred.deviceId);
-        }
+        if (preferred) setSelectedDeviceId((cur) => cur || preferred.deviceId);
       })
-      .catch(() => {
-        // ignore if media permissions are not granted yet
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -95,20 +136,19 @@ export const App: React.FC = () => {
   const handleApplyPreset = useCallback((preset: AmpPreset) => {
     const next = { ...preset.settings };
     setAmpSettings(next);
+    setActiveBank(preset.bank);
     ampEngine.applySettings(next);
   }, []);
 
-  const handleSaveCustomPreset = useCallback(
-    (name: string) => {
-      const updated = saveCustomPreset(name, ampSettings);
-      setCustomPresets(updated);
-    },
-    [ampSettings],
-  );
-
-  const handleDeleteCustomPreset = useCallback((id: string) => {
-    const updated = deleteCustomPreset(id);
-    setCustomPresets(updated);
+  const handleApplyRecommendedRig = useCallback((presetId: string, nextTuningId: string) => {
+    const preset = AMP_PRESETS.find((p) => p.id === presetId);
+    if (preset) {
+      const next = { ...preset.settings };
+      setAmpSettings(next);
+      setActiveBank(preset.bank);
+      ampEngine.applySettings(next);
+    }
+    setTuningId(nextTuningId);
   }, []);
 
   const handleToggleConnect = async () => {
@@ -118,20 +158,17 @@ export const App: React.FC = () => {
       setIsConnected(false);
       return;
     }
-
     setIsConnecting(true);
     try {
       const res = await ampEngine.connectInput(selectedDeviceId || undefined, channelMode);
       setDevices(res.devices);
-      if (res.activeDeviceId) {
-        setSelectedDeviceId(res.activeDeviceId);
-      }
+      if (res.activeDeviceId) setSelectedDeviceId(res.activeDeviceId);
       ampEngine.applySettings(ampSettings);
       setIsConnected(true);
     } catch (err) {
       setConnectError(
         err instanceof Error
-          ? `No se pudo abrir la entrada de audio: ${err.message}. Verifica permisos de micrófono en Safari/Chrome para tu Behringer.`
+          ? `No se pudo abrir la interfaz: ${err.message}`
           : 'No se pudo conectar la entrada de guitarra.',
       );
       setIsConnected(false);
@@ -149,35 +186,36 @@ export const App: React.FC = () => {
         await ampEngine.connectInput(deviceId || undefined, channelMode);
         ampEngine.applySettings(ampSettings);
       } catch (err) {
-        setConnectError(err instanceof Error ? err.message : 'Error cambiando interfaz de audio.');
+        setConnectError(err instanceof Error ? err.message : 'Error cambiando interfaz.');
       } finally {
         setIsConnecting(false);
       }
     }
   };
 
-  const handleSelectChannelMode = (mode: InputChannelMode) => {
-    setChannelMode(mode);
-    ampEngine.setChannelMode(mode);
-  };
+  const handleToggleQuickMetronome = useCallback(async () => {
+    if (quickMetronomeOn) {
+      ampEngine.rhythm.stop();
+      setQuickMetronomeOn(false);
+      return;
+    }
+    await ampEngine.ensureInitialized();
+    ampEngine.rhythm.setBpm(84);
+    ampEngine.rhythm.setPattern('metronome');
+    ampEngine.rhythm.start();
+    setQuickMetronomeOn(true);
+  }, [quickMetronomeOn]);
 
-  const handleToggleMonitorMute = () => {
-    const next = { ...ampSettings, monitorMuted: !ampSettings.monitorMuted };
-    handleUpdateSettings(next);
-  };
-
-  const handleToggleRecord = async () => {
+  const handleToggleRecord = useCallback(async () => {
     if (!isRecording) {
       const ok = await ampEngine.startRecording();
       if (ok) setIsRecording(true);
     } else {
       const take = ampEngine.stopRecording(takes.length + 1);
       setIsRecording(false);
-      if (take) {
-        setTakes((prev) => [take, ...prev]);
-      }
+      if (take) setTakes((prev) => [take, ...prev]);
     }
-  };
+  }, [isRecording, takes.length]);
 
   const handleChangeCalibration = useCallback((next: CalibrationProfile) => {
     setCalibration(next);
@@ -188,23 +226,36 @@ export const App: React.FC = () => {
     setAuditEvents((prev) => [event, ...prev].slice(0, 180));
   }, []);
 
-  const handleToggleFlagFalseError = useCallback((eventId: string) => {
-    setAuditEvents((prev) =>
-      prev.map((ev) => (ev.id === eventId ? { ...ev, flaggedFalseError: !ev.flaggedFalseError } : ev)),
-    );
+  const handleRecordCleanPass = useCallback((exerciseId: string, bpm: number, stepsCount: number) => {
+    setProgress((prev) => recordCleanPass(prev, exerciseId, bpm, stepsCount));
   }, []);
 
-  const handleFlagFalseErrorTrue = useCallback((eventId: string) => {
-    setAuditEvents((prev) =>
-      prev.map((ev) => (ev.id === eventId ? { ...ev, flaggedFalseError: true } : ev)),
-    );
-  }, []);
+  const shortcutHandlers = useMemo(
+    () => ({
+      onSelectPresetIndex: (idx: number) => {
+        const preset = AMP_PRESETS[idx];
+        if (preset) handleApplyPreset(preset);
+      },
+      onTogglePlaySpace: () => window.dispatchEvent(new CustomEvent('fretlab:toggle-play')),
+      onToggleMetronome: () => void handleToggleQuickMetronome(),
+      onToggleRecord: () => void handleToggleRecord(),
+      onJumpTuner: () => setActiveTab('amp'),
+      onToggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+      onToggleHelp: () => setShowShortcuts((s) => !s),
+    }),
+    [handleApplyPreset, handleToggleQuickMetronome, handleToggleRecord],
+  );
+
+  useKeyboardShortcuts(shortcutHandlers);
 
   return (
     <div className="studio-shell">
       <StudioTopBar
         activeTab={activeTab}
+        theme={theme}
         onSelectTab={setActiveTab}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleShortcuts={() => setShowShortcuts((s) => !s)}
         devices={devices}
         selectedDeviceId={selectedDeviceId}
         channelMode={channelMode}
@@ -212,20 +263,30 @@ export const App: React.FC = () => {
         isConnecting={isConnecting}
         connectError={connectError}
         monitorMuted={ampSettings.monitorMuted}
+        metronomeRunning={quickMetronomeOn}
         isRecording={isRecording}
         takes={takes}
         auditRecommendationCount={auditSummary.recommendations.length}
+        activePresetName={activePresetName}
+        activeTuningLabel={activeTuning.shortName}
         onRefreshDevices={() => void refreshDevices()}
         onSelectDevice={(id) => void handleSelectDevice(id)}
-        onSelectChannelMode={handleSelectChannelMode}
+        onSelectChannelMode={(m) => {
+          setChannelMode(m);
+          ampEngine.setChannelMode(m);
+        }}
         onToggleConnect={() => void handleToggleConnect()}
-        onToggleMonitorMute={handleToggleMonitorMute}
+        onToggleMonitorMute={() => handleUpdateSettings({ ...ampSettings, monitorMuted: !ampSettings.monitorMuted })}
+        onToggleMetronome={() => void handleToggleQuickMetronome()}
         onToggleRecord={() => void handleToggleRecord()}
       />
 
       <main className="studio-main">
         {activeTab === 'amp' && (
           <AmpRackView
+            theme={theme}
+            activeBank={activeBank}
+            onSelectBank={setActiveBank}
             settings={ampSettings}
             customPresets={customPresets}
             noiseFloorDb={calibration.noiseFloorDb}
@@ -234,8 +295,8 @@ export const App: React.FC = () => {
             onTuningChange={setTuningId}
             onChangeSettings={handleUpdateSettings}
             onApplyPreset={handleApplyPreset}
-            onSaveCustomPreset={handleSaveCustomPreset}
-            onDeleteCustomPreset={handleDeleteCustomPreset}
+            onSaveCustomPreset={(name) => setCustomPresets(saveCustomPreset(name, ampSettings))}
+            onDeleteCustomPreset={(id) => setCustomPresets(deleteCustomPreset(id))}
           />
         )}
 
@@ -243,9 +304,22 @@ export const App: React.FC = () => {
           <PracticeView
             calibration={calibration}
             tuningId={tuningId}
+            progress={progress}
+            onRecordCleanPass={handleRecordCleanPass}
+            onApplyRecommendedRig={handleApplyRecommendedRig}
             onRecordAuditEvent={handleRecordAuditEvent}
-            onFlagFalseError={handleFlagFalseErrorTrue}
+            onFlagFalseError={(id) =>
+              setAuditEvents((prev) => prev.map((ev) => (ev.id === id ? { ...ev, flaggedFalseError: true } : ev)))
+            }
             onOpenAuditTab={() => setActiveTab('audit')}
+          />
+        )}
+
+        {activeTab === 'jam' && (
+          <JamLooperView
+            noiseFloorDb={calibration.noiseFloorDb}
+            tuningId={tuningId}
+            onApplyRecommendedRig={handleApplyRecommendedRig}
           />
         )}
 
@@ -259,16 +333,49 @@ export const App: React.FC = () => {
             events={auditEvents}
             onChangeCalibration={handleChangeCalibration}
             onSyncNoiseGateDb={(db) => handleUpdateSettings({ ...ampSettings, gateThresholdDb: db, gateEnabled: true })}
-            onToggleFlagFalseError={handleToggleFlagFalseError}
+            onToggleFlagFalseError={(id) =>
+              setAuditEvents((prev) =>
+                prev.map((ev) => (ev.id === id ? { ...ev, flaggedFalseError: !ev.flaggedFalseError } : ev)),
+              )
+            }
             onClearEvents={() => setAuditEvents([])}
           />
         )}
       </main>
 
       <footer className="studio-footer">
-        FretLab Studio · 100% procesamiento local en navegador · Optimizado para Cloudflare Static Assets · Licencia{' '}
-        <strong>MITNC-1.0</strong> (ver <code>LICENSE</code>)
+        <span>
+          Atajos: <strong>1–5</strong> Blues · <strong>6–0</strong> Nu Metal · <strong>Espacio</strong> Play/Stop ·{' '}
+          <strong>M</strong> Metrónomo · <strong>R</strong> Grabar · <strong>D</strong> Oscuro/Claro ·{' '}
+          <strong>?</strong> Ayuda
+        </span>
+        <span>
+          Rutina hoy: {dailyCompletedCount}/3 · Racha: {progress.streakDays}d · MITNC-1.0 · Cloudflare Edge
+        </span>
       </footer>
+
+      {showShortcuts && (
+        <div className="shortcuts-overlay" onClick={() => setShowShortcuts(false)}>
+          <div className="shortcuts-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Atajos de teclado">
+            <div className="panel-head">
+              <h2 className="panel-title">Atajos para tocar sin soltar la guitarra</h2>
+              <button type="button" className="btn btn-xs btn-ghost" onClick={() => setShowShortcuts(false)}>
+                <X size={13} />
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div><span className="kbd">1</span>–<span className="kbd">5</span> Presets Blues</div>
+              <div><span className="kbd">6</span>–<span className="kbd">0</span> Presets Nu Metal</div>
+              <div><span className="kbd">Espacio</span> Iniciar / Pausar</div>
+              <div><span className="kbd">M</span> Metrónomo rápido</div>
+              <div><span className="kbd">R</span> Grabar / Detener WAV</div>
+              <div><span className="kbd">T</span> Ir a Ampli &amp; Afinador</div>
+              <div><span className="kbd">D</span> Cambiar Oscuro / Claro</div>
+              <div><span className="kbd">?</span> Mostrar / Ocultar ayuda</div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

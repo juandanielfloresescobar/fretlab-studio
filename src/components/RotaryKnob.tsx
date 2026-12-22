@@ -9,6 +9,7 @@ interface RotaryKnobProps {
   step?: number;
   defaultValue?: number;
   unit?: string;
+  size?: 'md' | 'sm';
   disabled?: boolean;
   onChange: (value: number) => void;
 }
@@ -16,10 +17,6 @@ interface RotaryKnobProps {
 const MIN_ANGLE = -135;
 const MAX_ANGLE = 135;
 
-/**
- * Tactile analog-style rotary potentiometer knob.
- * Supports vertical pointer drag, mouse wheel micro-steps, arrow keys, and double-click reset.
- */
 export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   id,
   label,
@@ -29,11 +26,11 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   step = 1,
   defaultValue,
   unit = '',
+  size = 'md',
   disabled = false,
   onChange,
 }) => {
   const dragRef = useRef<{ startY: number; startVal: number } | null>(null);
-
   const clamped = Math.max(min, Math.min(max, value));
   const ratio = (clamped - min) / Math.max(1e-6, max - min);
   const angle = MIN_ANGLE + ratio * (MAX_ANGLE - MIN_ANGLE);
@@ -53,9 +50,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current || disabled) return;
     const dy = dragRef.current.startY - e.clientY;
-    const sensitivity = e.shiftKey ? 340 : 150;
-    const delta = (dy / sensitivity) * (max - min);
-    commit(dragRef.current.startVal + delta);
+    const sensitivity = e.shiftKey ? 320 : 140;
+    commit(dragRef.current.startVal + (dy / sensitivity) * (max - min));
   };
 
   const handlePointerUp = () => {
@@ -65,8 +61,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (disabled) return;
     e.preventDefault();
-    const dir = e.deltaY < 0 ? 1 : -1;
-    commit(clamped + dir * step);
+    commit(clamped + (e.deltaY < 0 ? 1 : -1) * step);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -86,15 +81,9 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     }
   };
 
-  const handleDoubleClick = () => {
-    if (disabled || defaultValue === undefined) return;
-    commit(defaultValue);
-  };
-
-  // Arc math for SVG track
-  const r = 24;
-  const cx = 30;
-  const cy = 30;
+  const r = 21;
+  const cx = 26;
+  const cy = 26;
   const startRad = ((MIN_ANGLE - 90) * Math.PI) / 180;
   const endRad = ((MAX_ANGLE - 90) * Math.PI) / 180;
   const valRad = ((angle - 90) * Math.PI) / 180;
@@ -111,8 +100,10 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const formattedVal =
     Math.abs(step) < 1 ? clamped.toFixed(1) : `${clamped > 0 && min < 0 ? '+' : ''}${Math.round(clamped)}`;
 
+  const px = size === 'sm' ? 40 : 48;
+
   return (
-    <div className="knob-unit" style={{ opacity: disabled ? 0.45 : 1 }}>
+    <div className="knob-unit" style={{ opacity: disabled ? 0.42 : 1 }}>
       <div
         id={id}
         role="slider"
@@ -121,52 +112,57 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={clamped}
-        className="knob-dial"
-        title="Arrastra arriba/abajo para ajustar · Doble clic para restablecer"
+        className={`knob-dial ${size === 'sm' ? 'sm' : ''}`}
+        title="Arrastra arriba/abajo · Rueda del ratón · Doble clic para restablecer"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
         onKeyDown={handleKeyDown}
-        onDoubleClick={handleDoubleClick}
+        onDoubleClick={() => {
+          if (!disabled && defaultValue !== undefined) commit(defaultValue);
+        }}
       >
-        <svg viewBox="0 0 60 60" width="60" height="60" aria-hidden="true">
+        <svg viewBox="0 0 52 52" width={px} height={px} aria-hidden="true">
           <defs>
             <radialGradient id={`${id}-cap`} cx="35%" cy="30%" r="70%">
-              <stop offset="0%" stopColor="#3c434f" />
-              <stop offset="100%" stopColor="#191c22" />
+              <stop offset="0%" stopColor="var(--knob-grad-a)" />
+              <stop offset="100%" stopColor="var(--knob-grad-b)" />
             </radialGradient>
           </defs>
-          {/* Background track arc */}
           <path
             d={arcPath(startRad, endRad)}
             fill="none"
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="3.2"
+            stroke="var(--knob-track)"
+            strokeWidth="3"
             strokeLinecap="round"
           />
-          {/* Active value arc */}
           {ratio > 0.005 && (
             <path
               d={arcPath(startRad, valRad)}
               fill="none"
-              stroke="#e69536"
+              stroke="var(--knob-arc)"
               strokeWidth="3.2"
               strokeLinecap="round"
             />
           )}
-          {/* Machined knob cap */}
-          <circle cx={cx} cy={cy} r="17.5" fill={`url(#${id}-cap)`} stroke="rgba(255,255,255,0.15)" strokeWidth="1" />
-          {/* Pointer notch */}
+          <circle
+            cx={cx}
+            cy={cy}
+            r="15"
+            fill={`url(#${id}-cap)`}
+            stroke="var(--border-strong)"
+            strokeWidth="1"
+          />
           <g transform={`rotate(${angle} ${cx} ${cy})`}>
             <line
               x1={cx}
-              y1={cy - 5}
+              y1={cy - 4}
               x2={cx}
-              y2={cy - 15}
-              stroke="#f4b25c"
-              strokeWidth="2.4"
+              y2={cy - 13}
+              stroke="var(--fg-primary)"
+              strokeWidth="2.2"
               strokeLinecap="round"
             />
           </g>
