@@ -50,9 +50,10 @@ export class GuitarPitchAnalyzer {
     sampleRate: number,
     tuning: GuitarTuning = GUITAR_TUNINGS[0],
     noiseFloorDb = -58,
+    a4Hz = 440,
   ): PitchReading {
     analyser.getFloatTimeDomainData(this.timeBuffer);
-    return this.analyzeBuffer(this.timeBuffer, sampleRate, tuning, noiseFloorDb);
+    return this.analyzeBuffer(this.timeBuffer, sampleRate, tuning, noiseFloorDb, a4Hz);
   }
 
   analyzeBuffer(
@@ -60,6 +61,7 @@ export class GuitarPitchAnalyzer {
     sampleRate: number,
     tuning: GuitarTuning = GUITAR_TUNINGS[0],
     noiseFloorDb = -58,
+    a4Hz = 440,
   ): PitchReading {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let sumSq = 0;
@@ -74,7 +76,6 @@ export class GuitarPitchAnalyzer {
     }
     const rms = Math.sqrt(sumSq / samples.length);
     const db = rms > 1e-6 ? 20 * Math.log10(rms) : -100;
-    // Normalized first-difference energy approximates spectral brightness for palm-mute detection
     const brightnessRatio = sumSq > 1e-8 ? Math.min(1, Math.sqrt(diffSq / sumSq)) : 0;
 
     this.chroma.fill(0);
@@ -122,16 +123,17 @@ export class GuitarPitchAnalyzer {
       };
     }
 
-    const midi = frequencyToMidi(rawFreq);
+    const midi = frequencyToMidi(rawFreq, a4Hz);
     const nearestMidi = Math.round(midi);
     const info = midiToNoteInfo(nearestMidi);
-    const exactFreq = midiToFrequency(nearestMidi);
+    const exactFreq = midiToFrequency(nearestMidi, a4Hz);
     const cents = centsBetween(rawFreq, exactFreq);
 
     let bestStr = tuning.strings[0];
     let bestDist = Infinity;
     for (const s of tuning.strings) {
-      const d = Math.abs(centsBetween(rawFreq, s.frequency));
+      const targetStrFreq = midiToFrequency(s.midi, a4Hz);
+      const d = Math.abs(centsBetween(rawFreq, targetStrFreq));
       if (d < bestDist) {
         bestDist = d;
         bestStr = s;
@@ -156,7 +158,7 @@ export class GuitarPitchAnalyzer {
             stringNumber: bestStr.stringNumber,
             targetName: bestStr.name,
             targetLabelEs: bestStr.labelEs,
-            centsFromString: centsBetween(rawFreq, bestStr.frequency),
+            centsFromString: centsBetween(rawFreq, midiToFrequency(bestStr.midi, a4Hz)),
           }
         : null,
       chroma: new Float32Array(this.chroma),

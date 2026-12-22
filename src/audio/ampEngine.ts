@@ -98,12 +98,13 @@ export class GuitarAmpEngine {
   private monitorGain: GainNode | null = null;
   private postFxAnalyser: AnalyserNode | null = null;
 
-  // Recorder
+  // Recorder & Looper PCM tap
   private recorderNode: AudioWorkletNode | null = null;
   private isRecording = false;
   private recLeft: Float32Array[] = [];
   private recRight: Float32Array[] = [];
   private recStartedAt = 0;
+  private looperCaptureCallback: ((left: Float32Array, right: Float32Array) => void) | null = null;
 
   // Caches & analyzers
   private cabinetBuffers = new Map<Exclude<CabinetType, 'bypass'>, AudioBuffer>();
@@ -339,24 +340,29 @@ export class GuitarAmpEngine {
     this.postFxAnalyser.smoothingTimeConstant = 0.5;
 
     this.reverbOut.connect(this.masterGain);
-    this.masterGain.connect(this.safetyLimiter);
+    this.masterGain.connect(this.monitorGain);
+    this.monitorGain.connect(this.safetyLimiter);
     this.safetyLimiter.connect(this.postFxAnalyser);
-    this.safetyLimiter.connect(this.monitorGain);
-    this.monitorGain.connect(ctx.destination);
+    this.safetyLimiter.connect(ctx.destination);
 
-    // Attach metronome / drum machine cleanly to destination after limiter
+    // Attach metronome / drum machine cleanly to safetyLimiter (stays audible even when live guitar monitor is muted)
     this.rhythm.attach(ctx, this.safetyLimiter);
 
-    // Attach WAV recorder worklet tap
+    // Attach PCM worklet tap on guitar master output (before rhythm/jam mix) for clean guitar looping + WAV recording
     try {
       this.recorderNode = new AudioWorkletNode(ctx, 'recorder-processor');
       this.recorderNode.port.onmessage = (ev: MessageEvent<{ left: ArrayBuffer; right: ArrayBuffer }>) => {
-        if (!this.isRecording) return;
-        this.recLeft.push(new Float32Array(ev.data.left));
-        this.recRight.push(new Float32Array(ev.data.right));
+        const left = new Float32Array(ev.data.left);
+        const right = new Float32Array(ev.data.right);
+        if (this.isRecording) {
+          this.recLeft.push(left);
+          this.recRight.push(right);
+        }
+        if (this.looperCaptureCallback) {
+          this.looperCaptureCallback(left, right);
+        }
       };
-      this.safetyLimiter.connect(this.recorderNode);
-      // Connect muted sink so browser keeps pulling recorder worklet
+      this.masterGain.connect(this.recorderNode);
       const silentSink = ctx.createGain();
       silentSink.gain.value = 0;
       this.recorderNode.connect(silentSink);
@@ -651,9 +657,9 @@ export class GuitarAmpEngine {
     playPluckedChord(this.ctx, this.safetyLimiter, midis, { velocity, durationSec });
   }
 
-  readPitch(tuning: GuitarTuning = GUITAR_TUNINGS[0], noiseFloorDb = -58): PitchReading | null {
+  readPitch(tuning: GuitarTuning = GUITAR_TUNINGS[0], noiseFloorDb = -58, a4Hz = 440): PitchReading | null {
     if (!this.preFxAnalyser || !this.ctx) return null;
-    return this.pitchAnalyzer.analyze(this.preFxAnalyser, this.ctx.sampleRate, tuning, noiseFloorDb);
+    return this.pitchAnalyzer.analyze(this.preFxAnalyser, this.ctx.sampleRate, tuning, noiseFloorDb, a4Hz);
   }
 
   readTelemetry(): StudioTelemetry {
@@ -707,6 +713,19 @@ export class GuitarAmpEngine {
     };
   }
 
+  private syncWorkletCaptureState(): void {
+    const active = this.isRecording || this.looperCaptureCallback !== null;
+    this.recorderNode?.port.postMessage({ recording: active });
+  }
+
+  async setLooperCapture(cb: ((left: Float32Array, right: Float32Array) => void) | null): Promise<boolean> {
+    await this.ensureInitialized();
+    if (!this.recorderNode) return false;
+    this.looperCaptureCallback = cb;
+    this.syncWorkletCaptureState();
+    return true;
+  }
+
   async startRecording(): Promise<boolean> {
     await this.ensureInitialized();
     if (!this.recorderNode || this.isRecording) return false;
@@ -714,14 +733,14 @@ export class GuitarAmpEngine {
     this.recRight = [];
     this.recStartedAt = Date.now();
     this.isRecording = true;
-    this.recorderNode.port.postMessage({ recording: true });
+    this.syncWorkletCaptureState();
     return true;
   }
 
   stopRecording(takeNumber: number): RecordedTake | null {
     if (!this.isRecording || !this.ctx) return null;
     this.isRecording = false;
-    this.recorderNode?.port.postMessage({ recording: false });
+    this.syncWorkletCaptureState();
 
     const blob = encodeStereoWav(this.recLeft, this.recRight, this.ctx.sampleRate);
     const url = URL.createObjectURL(blob);

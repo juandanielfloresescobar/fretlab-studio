@@ -14,6 +14,7 @@ import {
 } from './audio/presets';
 import { AmpRackView } from './components/AmpRackView';
 import { FalseErrorAuditView } from './components/FalseErrorAuditView';
+import { GlobalTunerModal } from './components/GlobalTunerModal';
 import { JamLooperView } from './components/JamLooperView';
 import { PracticeView } from './components/PracticeView';
 import { StudioTopBar, type StudioTab, type StudioTheme } from './components/StudioTopBar';
@@ -47,6 +48,7 @@ function loadInitialTheme(): StudioTheme {
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<StudioTab>('amp');
   const [theme, setTheme] = useState<StudioTheme>(() => loadInitialTheme());
+  const [tunerOpen, setTunerOpen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   // Audio I/O
@@ -239,7 +241,7 @@ export const App: React.FC = () => {
       onTogglePlaySpace: () => window.dispatchEvent(new CustomEvent('fretlab:toggle-play')),
       onToggleMetronome: () => void handleToggleQuickMetronome(),
       onToggleRecord: () => void handleToggleRecord(),
-      onJumpTuner: () => setActiveTab('amp'),
+      onJumpTuner: () => setTunerOpen((v) => !v),
       onToggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
       onToggleHelp: () => setShowShortcuts((s) => !s),
     }),
@@ -253,8 +255,10 @@ export const App: React.FC = () => {
       <StudioTopBar
         activeTab={activeTab}
         theme={theme}
+        tunerOpen={tunerOpen}
         onSelectTab={setActiveTab}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTuner={() => setTunerOpen((v) => !v)}
         onToggleShortcuts={() => setShowShortcuts((s) => !s)}
         devices={devices}
         selectedDeviceId={selectedDeviceId}
@@ -318,6 +322,7 @@ export const App: React.FC = () => {
 
           {activeTab === 'jam' && (
             <JamLooperView
+              theme={theme}
               noiseFloorDb={calibration.noiseFloorDb}
               tuningId={tuningId}
               onApplyRecommendedRig={handleApplyRecommendedRig}
@@ -347,14 +352,24 @@ export const App: React.FC = () => {
 
       <footer className="studio-footer">
         <span>
-          Atajos: <strong>1–5</strong> Blues · <strong>6–0</strong> Nu Metal · <strong>Espacio</strong> Play/Stop ·{' '}
-          <strong>M</strong> Metrónomo · <strong>R</strong> Grabar · <strong>D</strong> Oscuro/Claro ·{' '}
-          <strong>?</strong> Ayuda
+          Atajos: <strong>1–5</strong> Blues · <strong>6–0</strong> Nu Metal · <strong>T</strong> Afinador ·{' '}
+          <strong>Espacio</strong> Play/Stop · <strong>M</strong> Click · <strong>R</strong> WAV ·{' '}
+          <strong>D</strong> Tema · <strong>?</strong> Ayuda
         </span>
         <span>
           Rutina hoy: {dailyCompletedCount}/3 · Racha: {progress.streakDays}d · MITNC-1.0 · Cloudflare Edge
         </span>
       </footer>
+
+      <GlobalTunerModal
+        open={tunerOpen}
+        tuningId={tuningId}
+        noiseFloorDb={calibration.noiseFloorDb}
+        monitorMuted={ampSettings.monitorMuted}
+        onTuningChange={setTuningId}
+        onToggleMute={() => handleUpdateSettings({ ...ampSettings, monitorMuted: !ampSettings.monitorMuted })}
+        onClose={() => setTunerOpen(false)}
+      />
 
       {showShortcuts && (
         <div className="shortcuts-overlay" onClick={() => setShowShortcuts(false)}>
@@ -368,10 +383,10 @@ export const App: React.FC = () => {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <div><span className="kbd">1</span>–<span className="kbd">5</span> Presets Blues</div>
               <div><span className="kbd">6</span>–<span className="kbd">0</span> Presets Nu Metal</div>
+              <div><span className="kbd">T</span> Afinador global guiado</div>
               <div><span className="kbd">Espacio</span> Iniciar / Pausar</div>
               <div><span className="kbd">M</span> Metrónomo rápido</div>
               <div><span className="kbd">R</span> Grabar / Detener WAV</div>
-              <div><span className="kbd">T</span> Ir a Ampli &amp; Afinador</div>
               <div><span className="kbd">D</span> Cambiar Oscuro / Claro</div>
               <div><span className="kbd">?</span> Mostrar / Ocultar ayuda</div>
             </div>

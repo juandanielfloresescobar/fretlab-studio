@@ -445,7 +445,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'standard',
     recommendedPresetId: 'blues-slow-ballad',
     defaultBpm: 66,
-    defaultPattern: 'blues-shuffle',
+    defaultPattern: 'slow-blues-68',
     steps: [
       makeNote(3, 9, 2, 'standard', { pickDir: 'down', hintEs: 'Mi · 3ª T9' }),
       makeNote(2, 10, 3, 'standard', { pickDir: 'up', hintEs: 'La · raíz dulce' }),
@@ -469,7 +469,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'standard',
     recommendedPresetId: 'blues-tube-crunch',
     defaultBpm: 72,
-    defaultPattern: 'blues-shuffle',
+    defaultPattern: 'slow-blues-68',
     steps: [
       makeNote(4, 5, 1, 'standard', { pickDir: 'down', hintEs: 'Sol · entrada' }),
       makeNote(4, 7, 3, 'standard', { pickDir: 'up', hintEs: 'La · raíz' }),
@@ -519,7 +519,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'drop-d',
     recommendedPresetId: 'numetal-drop-d-chug',
     defaultBpm: 90,
-    defaultPattern: 'rock',
+    defaultPattern: 'numetal-groove',
     steps: [
       makeChord('D5Drop', 'down'),
       makeChord('D5Drop', 'down'),
@@ -567,7 +567,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'drop-d',
     recommendedPresetId: 'numetal-2000s-scooped',
     defaultBpm: 92,
-    defaultPattern: 'rock',
+    defaultPattern: 'numetal-groove',
     steps: [
       makeNote(6, 0, 0, 'drop-d', { kind: 'palm-mute', palmMute: true, pickDir: 'down', hintEs: 'Chug PM en D2' }),
       makeNote(6, 0, 0, 'drop-d', { kind: 'palm-mute', palmMute: true, pickDir: 'down', hintEs: 'Chug PM en D2' }),
@@ -591,7 +591,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'drop-d',
     recommendedPresetId: 'numetal-drop-d-chug',
     defaultBpm: 96,
-    defaultPattern: 'rock',
+    defaultPattern: 'numetal-groove',
     steps: [
       makeNote(6, 0, 0, 'drop-d', { pickDir: 'down', hintEs: 'D2 al aire' }),
       makeNote(6, 0, 0, 'drop-d', { pickDir: 'up', hintEs: 'Doble golpe' }),
@@ -616,7 +616,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'drop-c',
     recommendedPresetId: 'numetal-drop-c-tight',
     defaultBpm: 88,
-    defaultPattern: 'rock',
+    defaultPattern: 'numetal-breakdown',
     steps: [
       makeNote(6, 0, 0, 'drop-c', { kind: 'palm-mute', palmMute: true, pickDir: 'down', hintEs: 'C2 Palm Mute' }),
       makeNote(6, 0, 0, 'drop-c', { kind: 'palm-mute', palmMute: true, pickDir: 'down', hintEs: 'C2 Palm Mute' }),
@@ -640,7 +640,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'drop-d',
     recommendedPresetId: 'numetal-2000s-scooped',
     defaultBpm: 94,
-    defaultPattern: 'rock',
+    defaultPattern: 'numetal-breakdown',
     steps: [
       makeNote(6, 0, 0, 'drop-d', { kind: 'pick-accent', dynamicTarget: 'accent', pickDir: 'down', hintEs: 'Golpe SECO fuerte' }),
       makeNote(6, 3, 1, 'drop-d', { kind: 'pick-accent', dynamicTarget: 'soft', pickDir: 'up', hintEs: 'Fantasma suave T3' }),
@@ -688,7 +688,7 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     recommendedTuning: 'drop-d',
     recommendedPresetId: 'numetal-drop-d-chug',
     defaultBpm: 92,
-    defaultPattern: 'rock',
+    defaultPattern: 'numetal-groove',
     steps: [
       makeNote(6, 0, 0, 'drop-d', { pickDir: 'down', hintEs: 'Pedal D2 · ↓' }),
       makeNote(6, 7, 2, 'drop-d', { pickDir: 'up', hintEs: 'Traste 7 · ↑' }),

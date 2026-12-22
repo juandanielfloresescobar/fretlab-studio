@@ -4,6 +4,7 @@ import {
   Disc3,
   Download,
   FileMusic,
+  Gauge,
   GraduationCap,
   Guitar,
   Keyboard,
@@ -28,8 +29,10 @@ export type StudioTheme = 'dark' | 'light';
 interface StudioTopBarProps {
   activeTab: StudioTab;
   theme: StudioTheme;
+  tunerOpen: boolean;
   onSelectTab: (tab: StudioTab) => void;
   onToggleTheme: () => void;
+  onToggleTuner: () => void;
   onToggleShortcuts: () => void;
   devices: AudioDeviceOption[];
   selectedDeviceId: string;
@@ -56,8 +59,10 @@ interface StudioTopBarProps {
 export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   activeTab,
   theme,
+  tunerOpen,
   onSelectTab,
   onToggleTheme,
+  onToggleTuner,
   onToggleShortcuts,
   devices,
   selectedDeviceId,
@@ -214,6 +219,17 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
 
         <div className="header-group">
           <button
+            id="btn-open-tuner"
+            type="button"
+            className={`btn btn-xs ${tunerOpen ? 'btn-inv' : ''}`}
+            onClick={onToggleTuner}
+            title="Afinador guiado de precisión (Tecla T)"
+          >
+            <Gauge size={12} />
+            <span>Afinador</span>
+          </button>
+
+          <button
             id="btn-quick-metronome"
             type="button"
             className={`btn btn-xs ${metronomeRunning ? 'btn-inv' : 'btn-ghost'}`}
@@ -221,7 +237,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             title="Metrónomo rápido (Tecla M)"
           >
             <Timer size={12} />
-            <span>{metronomeRunning ? 'Metrónomo ON' : 'Metrónomo'}</span>
+            <span>{metronomeRunning ? 'Click ON' : 'Click'}</span>
           </button>
 
           <button

@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Disc3,
   Flag,
   Flame,
   Hand,
@@ -18,7 +19,11 @@ import {
 } from 'lucide-react';
 import { ampEngine } from '../audio/ampEngine';
 import { BEGINNER_CHORDS, fretToMidi, getTuningById } from '../audio/musicTheory';
-import type { DrumPatternId } from '../audio/rhythmEngine';
+import {
+  computeTapTempoBpm,
+  DRUM_PATTERN_OPTIONS,
+  type DrumPatternId,
+} from '../audio/rhythmEngine';
 import {
   evaluateReading,
   LiveNoteStabilizer,
@@ -208,6 +213,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [mode, setMode] = useState<PracticeMode>('wait');
   const [bpm, setBpm] = useState(exercise.defaultBpm);
   const [pattern, setPattern] = useState<DrumPatternId>(exercise.defaultPattern);
+  const [drumsOn, setDrumsOn] = useState(false);
+  const [drumVol, setDrumVol] = useState(65);
   const [speedTrainer, setSpeedTrainer] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
@@ -226,9 +233,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const stepExpectedTimeRef = useRef<number>(0);
   const wrongInPassRef = useRef(0);
   const baselineDbRef = useRef(-24);
+  const tapTimesRef = useRef<number[]>([]);
   const countInTimerRef = useRef<number | null>(null);
   const celebrateTimerRef = useRef<number | null>(null);
   const bpmRef = useRef(bpm);
+  const drumVolRef = useRef(drumVol);
   const modeRef = useRef(mode);
   const speedTrainerRef = useRef(speedTrainer);
   const exerciseRef = useRef(exercise);
@@ -236,12 +245,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   useEffect(() => {
     bpmRef.current = bpm;
+    drumVolRef.current = drumVol;
     modeRef.current = mode;
     speedTrainerRef.current = speedTrainer;
     exerciseRef.current = exercise;
     calibrationRef.current = calibration;
     stepIdxRef.current = stepIdx;
-  }, [bpm, mode, speedTrainer, exercise, calibration, stepIdx]);
+  }, [bpm, drumVol, mode, speedTrainer, exercise, calibration, stepIdx]);
 
   const tuning = getTuningById(tuningId);
   const dailyRoutine = getDailyRoutine(progress);
@@ -249,6 +259,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     filterTrack === 'Todos'
       ? PRACTICE_EXERCISES
       : PRACTICE_EXERCISES.filter((e) => e.track === filterTrack);
+  const activePatternOption =
+    DRUM_PATTERN_OPTIONS.find((opt) => opt.id === pattern) ?? DRUM_PATTERN_OPTIONS[0];
 
   const triggerCelebration = (nextBpm?: number) => {
     if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
@@ -265,6 +277,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
     setCountInBeat(null);
     setIsRunning(false);
+    setDrumsOn(false);
     setBeatPulse(-1);
     setLiveMidi(0);
     ampEngine.rhythm.stop();
@@ -296,12 +309,47 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     wrongInPassRef.current = 0;
   };
 
+  const toggleDrums = async () => {
+    if (mode === 'play-along' && isRunning) {
+      setDrumsOn((prev) => !prev);
+      return;
+    }
+    if (drumsOn) {
+      ampEngine.rhythm.stop();
+      setDrumsOn(false);
+      setBeatPulse(-1);
+      return;
+    }
+    await ampEngine.ensureInitialized();
+    ampEngine.rhythm.setBpm(bpmRef.current);
+    ampEngine.rhythm.setPattern(pattern);
+    ampEngine.rhythm.setVolume(drumVolRef.current / 100);
+    setDrumsOn(true);
+    ampEngine.rhythm.start((tick) => setBeatPulse(tick.beat));
+  };
+
+  const handleTapTempo = () => {
+    const now = performance.now();
+    const prev = tapTimesRef.current;
+    if (prev.length > 0 && now - prev[prev.length - 1] > 2000) {
+      tapTimesRef.current = [now];
+      return;
+    }
+    tapTimesRef.current = [...prev.slice(-5), now];
+    const tapped = computeTapTempoBpm(tapTimesRef.current);
+    if (tapped !== null) {
+      setBpm(Math.max(45, Math.min(165, tapped)));
+    }
+  };
+
   const beginPlayAlongLoop = () => {
     setCountInBeat(null);
     setIsRunning(true);
+    setDrumsOn(true);
     stepExpectedTimeRef.current = performance.now();
     ampEngine.rhythm.setBpm(bpmRef.current);
     ampEngine.rhythm.setPattern(pattern);
+    ampEngine.rhythm.setVolume(drumVolRef.current / 100);
     ampEngine.rhythm.start((tick) => {
       setBeatPulse(tick.beat);
       const ex = exerciseRef.current;
@@ -345,7 +393,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       return;
     }
 
-    // Play-Along Mode: smooth 4-beat visual + audible count-in before groove starts
+    // Play-Along Mode: stop any standalone Wait-Mode drums before the 4-beat count-in
+    if (ampEngine.rhythm.isRunning()) {
+      ampEngine.rhythm.stop();
+      setDrumsOn(false);
+    }
+
+    // Smooth 4-beat visual + audible count-in before groove starts
     const beatMs = Math.round((60 / bpm) * 1000);
     let beat = 1;
     setCountInBeat(1);
@@ -381,6 +435,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   useEffect(() => {
     ampEngine.rhythm.setPattern(pattern);
   }, [pattern]);
+
+  useEffect(() => {
+    ampEngine.rhythm.setVolume(drumsOn ? drumVol / 100 : 0);
+  }, [drumVol, drumsOn]);
 
   useEffect(() => {
     return () => {
@@ -645,20 +703,20 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         </div>
 
-        {/* Sleek Transport & Practice Controls Row */}
+        {/* Sleek Transport, Independent 7-Groove Drum Machine & Tap Tempo Row */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 10,
+            gap: 8,
             padding: '5px 10px',
             background: 'var(--bg-inset)',
-            borderRadius: 'var(--r-pill)',
+            borderRadius: 'var(--r-md)',
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <div className="segmented" role="group" aria-label="Modo de práctica">
               <button
                 type="button"
@@ -682,7 +740,50 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               </button>
             </div>
 
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              id="btn-practice-drums"
+              type="button"
+              className={`btn btn-xs ${drumsOn ? 'btn-inv' : ''}`}
+              onClick={() => void toggleDrums()}
+              title="Enciende o apaga la batería de acompañamiento (funciona incluso en Modo Espera)"
+            >
+              <Disc3 size={11} />
+              <span>{drumsOn ? 'Batería ON' : 'Batería'}</span>
+            </button>
+
+            <select
+              id="select-drum-pattern"
+              className="io-select"
+              style={{ maxWidth: 158 }}
+              value={pattern}
+              onChange={(e) => setPattern(e.target.value as DrumPatternId)}
+              aria-label="Patrón de batería"
+            >
+              {DRUM_PATTERN_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <label
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              title={`Volumen de batería: ${drumVol}%`}
+            >
+              <Volume2 size={11} />
+              <input
+                type="range"
+                className="bw-slider"
+                min={0}
+                max={100}
+                value={drumVol}
+                onChange={(e) => setDrumVol(Number(e.target.value))}
+                aria-label="Volumen de batería"
+                style={{ width: 52 }}
+              />
+            </label>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <span className="mono-strong">{bpm} BPM</span>
               <input
                 type="range"
@@ -691,25 +792,22 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 max={165}
                 value={bpm}
                 onChange={(e) => setBpm(Number(e.target.value))}
-                style={{ width: 82 }}
+                style={{ width: 68 }}
               />
             </label>
 
-            <select
-              className="io-select"
-              style={{ maxWidth: 132 }}
-              value={pattern}
-              onChange={(e) => setPattern(e.target.value as DrumPatternId)}
-              aria-label="Patrón rítmico"
+            <button
+              id="btn-tap-tempo"
+              type="button"
+              className="btn btn-xs btn-ghost"
+              onClick={handleTapTempo}
+              title="Pulsa al ritmo para marcar los BPM manualmente"
             >
-              <option value="metronome">Metrónomo</option>
-              <option value="rock">Batería Rock</option>
-              <option value="blues-shuffle">Blues Shuffle</option>
-              <option value="pop-acoustic">Pop Groove</option>
-            </select>
+              Tap
+            </button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, cursor: 'pointer' }}>
               <input
                 type="checkbox"
@@ -717,16 +815,16 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 onChange={(e) => setSpeedTrainer(e.target.checked)}
                 style={{ accentColor: 'var(--fg-primary)' }}
               />
-              <span>+5 BPM</span>
+              <span>+5</span>
             </label>
 
             <span className="mono-strong">
-              Vueltas: {cleanLoops} {exStats ? `· Récord ${exStats.bestBpm}` : ''}
+              Vueltas: {cleanLoops} {exStats ? `· ★${exStats.bestBpm}` : ''}
             </span>
 
-            {mode === 'play-along' && isRunning && (
-              <div style={{ display: 'inline-flex', gap: 4 }}>
-                {[0, 1, 2, 3].map((b) => (
+            {(drumsOn || (mode === 'play-along' && isRunning)) && (
+              <div style={{ display: 'inline-flex', gap: 3 }} aria-label="Pulso de batería">
+                {Array.from({ length: activePatternOption.beatsPerBar }).map((_, b) => (
                   <span key={b} className={`led ${beatPulse === b ? 'on' : ''}`} />
                 ))}
               </div>

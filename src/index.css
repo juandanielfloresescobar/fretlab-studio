@@ -1306,13 +1306,13 @@ button {
 /* ===== Jam Looper Bars Grid ===== */
 .jam-bars-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .jam-bar-cell {
-  padding: 10px 12px;
-  border-radius: var(--r-md);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: var(--bg-inset);
   display: flex;
@@ -1334,7 +1334,7 @@ button {
 
 .jam-chord-name {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -1508,6 +1508,57 @@ input[type='range'].bw-slider {
   box-shadow: var(--shadow-float);
   padding: 18px;
   animation: viewEnter 180ms var(--ease-spring) both;
+}
+
+.tuner-modal-card {
+  width: 100%;
+  max-width: 680px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float);
+  padding: 18px 20px;
+  animation: viewEnter 180ms var(--ease-spring) both;
+}
+
+.tuner-strobe-wrap {
+  height: 10px;
+  margin-top: 10px;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-surface);
+}
+
+.tuner-strobe-pattern {
+  width: 100%;
+  height: 100%;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--fg-primary) 0px,
+    var(--fg-primary) 8px,
+    transparent 8px,
+    transparent 24px
+  );
+  opacity: 0.72;
+}
+
+.looper-pedal-box {
+  padding: 8px 11px;
+  border-radius: var(--r-md);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hair);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.looper-wave-canvas {
+  width: 100%;
+  height: 40px;
+  display: block;
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
 }
 
 .kbd {
