@@ -1077,18 +1077,31 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               </div>
             </div>
           ) : (
-            <FretboardSvg
-              tuningId={exercise.recommendedTuning}
-              targetString={currentStep?.stringNumber}
-              targetFret={currentStep?.fret}
-              targetFinger={currentStep?.finger}
-              nextString={nextStep?.stringNumber}
-              nextFret={nextStep?.fret}
-              hitEffect={hitEffect}
-              detectedMidi={liveMidi}
-              interactive
-              onPluckFret={(_s, _f, midi) => void ampEngine.playDemoNote(midi, 0.78, 1.3)}
-            />
+            (() => {
+              const frettedVals = exercise.steps
+                .map((s) => s.fret)
+                .filter((f): f is number => f !== undefined && f > 0);
+              const includesOpen = exercise.steps.some((s) => s.fret === 0);
+              const minFret = frettedVals.length > 0 ? Math.min(...frettedVals) : 1;
+              const maxFret = frettedVals.length > 0 ? Math.max(...frettedVals) : 5;
+              return (
+                <FretboardSvg
+                  tuningId={exercise.recommendedTuning}
+                  targetString={currentStep?.stringNumber}
+                  targetFret={currentStep?.fret}
+                  targetFinger={currentStep?.finger}
+                  focusMinFret={minFret}
+                  focusMaxFret={maxFret}
+                  includesOpenString={includesOpen}
+                  nextString={nextStep?.stringNumber}
+                  nextFret={nextStep?.fret}
+                  hitEffect={hitEffect}
+                  detectedMidi={liveMidi}
+                  interactive
+                  onPluckFret={(_s, _f, midi) => void ampEngine.playDemoNote(midi, 0.78, 1.3)}
+                />
+              );
+            })()
           )}
         </div>
 

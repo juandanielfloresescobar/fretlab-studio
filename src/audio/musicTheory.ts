@@ -385,3 +385,64 @@ export const GUITAR_SCALES: ScaleDefinition[] = [
   },
 ];
 
+/**
+ * Translates any fret number (0–12) into the exact physical dot landmark
+ * on a real guitar neck that has no printed fret numbers.
+ */
+export function describeFretLandmark(fret: number): string {
+  switch (fret) {
+    case 0:
+      return 'AL AIRE (sin pisar)';
+    case 1:
+      return 'Traste 1 (junto a la cejuela)';
+    case 2:
+      return 'Traste 2 (antes del 1er punto)';
+    case 3:
+      return 'Traste 3 (● 1er punto)';
+    case 4:
+      return 'Traste 4 (entre 1er y 2º punto)';
+    case 5:
+      return 'Traste 5 (● 2º punto)';
+    case 6:
+      return 'Traste 6 (entre 2º y 3er punto)';
+    case 7:
+      return 'Traste 7 (● 3er punto)';
+    case 8:
+      return 'Traste 8 (después del 3er punto)';
+    case 9:
+      return 'Traste 9 (● 4º punto)';
+    case 10:
+      return 'Traste 10 (después del 4º punto)';
+    case 11:
+      return 'Traste 11 (antes del doble punto)';
+    case 12:
+      return 'Traste 12 (●● Doble punto)';
+    default:
+      return `Traste ${fret}`;
+  }
+}
+
+/**
+ * Computes an intuitive 7–9 fret zoom window so active frets appear HUGE and 100% symmetric,
+ * always anchored to recognizable guitar dot landmarks (nut or fret 3 / 5).
+ */
+export function computeZoomWindow(
+  focusMinFret?: number,
+  focusMaxFret?: number,
+  includesOpenString = true,
+  maxFrets = 12,
+): { startFret: number; endFret: number; showOpenLane: boolean } {
+  if (focusMinFret === undefined || focusMaxFret === undefined) {
+    return { startFret: 1, endFret: maxFrets, showOpenLane: true };
+  }
+
+  if (includesOpenString || focusMinFret <= 4) {
+    const end = Math.min(maxFrets, Math.max(7, focusMaxFret + 1));
+    return { startFret: 1, endFret: end, showOpenLane: true };
+  }
+
+  const start = focusMinFret >= 7 ? 5 : 3;
+  const end = Math.min(maxFrets, Math.max(start + 7, focusMaxFret + 1));
+  return { startFret: start, endFret: end, showOpenLane: false };
+}
+

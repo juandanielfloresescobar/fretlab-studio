@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  computeZoomWindow,
+  describeFretLandmark,
   FINGER_LABELS_ES,
   fretToMidi,
   getTuningById,
@@ -31,6 +33,11 @@ interface FretboardSvgProps {
   targetString?: number;
   targetFret?: number;
   targetFinger?: number;
+  /** Optional exercise fret range for smart auto-zoom (6–9 huge symmetric frets) */
+  focusMinFret?: number;
+  focusMaxFret?: number;
+  /** Whether open strings (fret 0) are used in this exercise */
+  includesOpenString?: boolean;
   /** Preview of the upcoming step so beginners can prepare fingers 1 note ahead */
   nextString?: number;
   nextFret?: number;
@@ -47,21 +54,13 @@ interface FretboardSvgProps {
 
 const INLAY_FRETS = new Set([3, 5, 7, 9, 12]);
 
-/**
- * Computes realistic guitar fret wire X positions (wider lower frets 1–5 like a real neck,
- * blended smoothly so frets 10–12 remain comfortable and legible).
- */
-function computeFretWires(nutX: number, usableW: number, fretsCount: number): number[] {
-  const wires: number[] = [nutX];
-  const logDenom = 1 - Math.pow(2, -fretsCount / 12);
-  for (let f = 1; f <= fretsCount; f++) {
-    const logRatio = (1 - Math.pow(2, -f / 12)) / logDenom;
-    const linRatio = f / fretsCount;
-    const blended = logRatio * 0.62 + linRatio * 0.38;
-    wires.push(nutX + blended * usableW);
-  }
-  return wires;
-}
+const DOT_LANDMARK_SHORT: Record<number, string> = {
+  3: '1er punto',
+  5: '2º punto',
+  7: '3er punto',
+  9: '4º punto',
+  12: 'Doble punto',
+};
 
 /**
  * Compact Left-Hand 4-Finger Pill Visualizer (1 Índice · 2 Medio · 3 Anular · 4 Meñique)
@@ -110,6 +109,9 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
   targetString,
   targetFret,
   targetFinger,
+  focusMinFret,
+  focusMaxFret,
+  includesOpenString = true,
   nextString,
   nextFret,
   hitEffect,
@@ -122,6 +124,7 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
   onPluckFret,
 }) => {
   const [orientation, setOrientation] = useState<FretboardOrientation>(() => loadInitialOrientation());
+  const [zoomEnabled, setZoomEnabled] = useState(true);
   const tuning = getTuningById(tuningId);
 
   const handleToggleOrientation = (next: FretboardOrientation) => {
@@ -133,28 +136,44 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
     }
   };
 
-  // Large, crystal-clear viewBox proportions modeled after a real 6-string electric neck
-  const width = 880;
-  const height = compact ? 186 : 216;
-  const leftLabelsW = 76;
-  const openLaneW = 42;
-  const nutX = leftLabelsW + openLaneW;
-  const rightPad = 12;
-  const topPad = compact ? 34 : 38;
-  const bottomPad = 16;
+  const hasAutoZoomRange = focusMinFret !== undefined && focusMaxFret !== undefined;
+  const { startFret, endFret, showOpenLane } =
+    hasAutoZoomRange && zoomEnabled
+      ? computeZoomWindow(focusMinFret, focusMaxFret, includesOpenString, fretsCount)
+      : { startFret: 1, endFret: fretsCount, showOpenLane: true };
 
-  const usableW = width - nutX - rightPad;
-  const fretWires = computeFretWires(nutX, usableW, fretsCount);
-  const stringGap = (height - topPad - bottomPad) / 5;
+  const visibleFrets: number[] = [];
+  for (let f = startFret; f <= endFret; f++) visibleFrets.push(f);
+  const visibleCount = visibleFrets.length;
 
-  const fretCenterX = (fret: number) => {
-    if (fret <= 0) return leftLabelsW + openLaneW * 0.48;
-    const f = Math.min(fretsCount, fret);
-    return (fretWires[f - 1] + fretWires[f]) / 2;
-  };
+  // Edge-to-edge wide & tall proportions (fills the entire Practice stage cleanly without blank margins!)
+  const width = 960;
+  const height = compact ? 204 : 268;
+  const leftLabelsW = 68;
+  const openLaneW = showOpenLane ? 54 : 18;
+  const boardStartX = leftLabelsW + openLaneW;
+  const rightPad = 10;
+  const topPad = compact ? 34 : 42;
+  const bottomPad = compact ? 24 : 30;
+  const woodPadY = compact ? 15 : 20;
 
-  // Player view: 6th (thickest) string on TOP — identical to looking down at your guitar neck!
-  // Tab view: 1st (thinnest) string on TOP — standard guitar tablature layout.
+  const usableW = width - boardStartX - rightPad;
+  // 100% SYMMETRIC equal-width fret boxes — zero lopsided narrowing!
+  const fretW = usableW / visibleCount;
+  const stringTopY = topPad + woodPadY;
+  const stringBottomY = height - bottomPad - woodPadY;
+  const stringGap = (stringBottomY - stringTopY) / 5;
+
+  const isFretVisible = (fret: number) =>
+    fret === 0 ? showOpenLane : fret >= startFret && fret <= endFret;
+
+  const fretLeftX = (fret: number) =>
+    fret === 0 ? leftLabelsW + 4 : boardStartX + (fret - startFret) * fretW;
+
+  const fretCenterX = (fret: number) =>
+    fret === 0 ? leftLabelsW + openLaneW * 0.5 : boardStartX + (fret - startFret + 0.5) * fretW;
+
+  // Player view: 6th (thickest) string on TOP — identical to looking down at your own guitar neck!
   const orderedStrings =
     orientation === 'player'
       ? [...tuning.strings].sort((a, b) => b.stringNumber - a.stringNumber)
@@ -162,12 +181,13 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
 
   const stringY = (stringNumber: number) => {
     const idx = orderedStrings.findIndex((s) => s.stringNumber === stringNumber);
-    return topPad + Math.max(0, idx) * stringGap;
+    return stringTopY + Math.max(0, idx) * stringGap;
   };
 
   const showNextGuide =
     nextString !== undefined &&
     nextFret !== undefined &&
+    isFretVisible(nextFret) &&
     (nextString !== targetString || nextFret !== targetFret);
 
   const activeTargetNoteInfo =
@@ -180,6 +200,9 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
       ? FINGER_LABELS_ES[0]
       : FINGER_LABELS_ES[targetFinger && targetFinger > 0 ? targetFinger : 0];
 
+  const boardY = topPad;
+  const boardH = height - topPad - bottomPad;
+
   return (
     <div
       className="fretboard-wrap"
@@ -189,9 +212,10 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
         flex: 1,
         minHeight: 0,
         gap: 4,
+        padding: compact ? '6px 8px 4px' : '7px 10px 6px',
       }}
     >
-      {/* Top Fretboard Utility Strip: Orientation Toggle + Clear Active Position Cue */}
+      {/* Top Fretboard Utility Strip: Visual Dot Landmark Cue + Zoom Toggle + Orientation Toggle */}
       {showOrientationToggle && (
         <div
           style={{
@@ -199,198 +223,314 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            padding: '0 4px',
+            padding: '0 2px',
+            flexWrap: 'wrap',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             {targetString !== undefined && targetFret !== undefined && activeTargetNoteInfo ? (
-              <span className="mono-strong" style={{ fontSize: 11.5 }}>
-                Cuerda {targetString}ª ·{' '}
-                {targetFret === 0 ? 'AL AIRE (sin pisar)' : `Traste ${targetFret}`} ·{' '}
-                {activeFingerInfo.full} · {activeTargetNoteInfo.nameEs} ({activeTargetNoteInfo.name}
+              <span className="mono-strong" style={{ fontSize: 12 }}>
+                Cuerda {targetString}ª · {describeFretLandmark(targetFret)} · {activeFingerInfo.full} ·{' '}
+                {activeTargetNoteInfo.nameEs} ({activeTargetNoteInfo.name}
                 {activeTargetNoteInfo.octave})
               </span>
             ) : (
               <span className="mono" style={{ fontSize: 10.5 }}>
-                {orientation === 'player'
-                  ? 'Vista espejo de tu mástil: 6ª cuerda (gruesa) arriba · 1ª (delgada) abajo'
-                  : 'Vista Tablatura clásica: 1ª cuerda (delgada) arriba · 6ª (gruesa) abajo'}
+                Puntos blancos = trastes 3, 5, 7, 9 y doble 12 ·{' '}
+                {orientation === 'player' ? '6ª gruesa arriba' : '1ª delgada arriba'}
               </span>
             )}
           </div>
 
-          <div className="segmented" role="group" aria-label="Orientación del diapasón">
-            <button
-              id="btn-fret-view-player"
-              type="button"
-              className={orientation === 'player' ? 'active' : ''}
-              onClick={() => handleToggleOrientation('player')}
-              title="Igual a cuando miras tu propia guitarra hacia abajo (6ª cuerda arriba)"
-            >
-              Tu mástil (6ª↑)
-            </button>
-            <button
-              id="btn-fret-view-tab"
-              type="button"
-              className={orientation === 'tab' ? 'active' : ''}
-              onClick={() => handleToggleOrientation('tab')}
-              title="Orden clásico de tablatura (1ª cuerda arriba)"
-            >
-              Tablatura (1ª↑)
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            {hasAutoZoomRange && (
+              <div className="segmented" role="group" aria-label="Zoom de trastes">
+                <button
+                  id="btn-fret-zoom-on"
+                  type="button"
+                  className={zoomEnabled ? 'active' : ''}
+                  onClick={() => setZoomEnabled(true)}
+                  title="Acercar automáticamente a los trastes que usa este ejercicio"
+                >
+                  Zoom (T{startFret}–T{endFret})
+                </button>
+                <button
+                  id="btn-fret-zoom-full"
+                  type="button"
+                  className={!zoomEnabled ? 'active' : ''}
+                  onClick={() => setZoomEnabled(false)}
+                  title="Ver los 12 trastes completos"
+                >
+                  12 trastes
+                </button>
+              </div>
+            )}
+
+            <div className="segmented" role="group" aria-label="Orientación del diapasón">
+              <button
+                id="btn-fret-view-player"
+                type="button"
+                className={orientation === 'player' ? 'active' : ''}
+                onClick={() => handleToggleOrientation('player')}
+                title="Igual a cuando miras tu propia guitarra hacia abajo (6ª cuerda arriba)"
+              >
+                Tu mástil (6ª↑)
+              </button>
+              <button
+                id="btn-fret-view-tab"
+                type="button"
+                className={orientation === 'tab' ? 'active' : ''}
+                onClick={() => handleToggleOrientation('tab')}
+                title="Orden clásico de tablatura (1ª cuerda arriba)"
+              >
+                Tablatura (1ª↑)
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {/* Edge-to-Edge Giant Dark-Wood Monochrome Fretboard SVG */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'stretch', justifyContent: 'center' }}>
         <svg
           viewBox={`0 0 ${width} ${height}`}
           width="100%"
+          height="100%"
           preserveAspectRatio="xMidYMid meet"
-          style={{
-            display: 'block',
-            width: '100%',
-            height: '100%',
-            maxHeight: compact ? 206 : 268,
-          }}
-          aria-label="Diapasón interactivo realista"
+          style={{ display: 'block', width: '100%', height: '100%' }}
+          aria-label="Diapasón realista oscuro con trastes simétricos y puntos guía"
         >
           <defs>
-            <linearGradient id="bw-board" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--fret-wood-a)" />
-              <stop offset="100%" stopColor="var(--fret-wood-b)" />
+            {/* Authentic dark monochrome rosewood/ebony neck surface (crisp in BOTH Dark & Light themes) */}
+            <linearGradient id="bw-ebony-neck" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#1e1e1e" />
+              <stop offset="50%" stopColor="#141414" />
+              <stop offset="100%" stopColor="#0f0f0f" />
+            </linearGradient>
+            <linearGradient id="bw-fret-metal" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#6e6e6e" />
+              <stop offset="50%" stopColor="#bcbcbc" />
+              <stop offset="100%" stopColor="#5a5a5a" />
             </linearGradient>
           </defs>
 
-          {/* Rosewood / Ebony Monochrome Neck Surface */}
+          {/* Dark Wood Fingerboard Body with Generous Margin Above 6th & Below 1st String */}
           <rect
-            x={nutX}
-            y={topPad - 9}
+            x={boardStartX}
+            y={boardY}
             width={usableW}
-            height={height - topPad - bottomPad + 18}
-            rx="6"
-            fill="url(#bw-board)"
-            stroke="var(--border-subtle)"
-            strokeWidth="1"
+            height={boardH}
+            rx="8"
+            fill="url(#bw-ebony-neck)"
+            stroke="#3a3a3a"
+            strokeWidth="1.5"
           />
 
-          {/* Subtle Open-String Zone (left of nut) so open notes never collide with the nut */}
-          <rect
-            x={leftLabelsW + 4}
-            y={topPad - 9}
-            width={openLaneW - 8}
-            height={height - topPad - bottomPad + 18}
-            rx="5"
-            fill={targetFret === 0 ? 'var(--bg-pill)' : 'transparent'}
-            stroke={targetFret === 0 ? 'var(--border-subtle)' : 'none'}
-            strokeDasharray="3 2"
-          />
+          {/* Subtle monochrome wood grain lines inside fingerboard */}
+          {[0.18, 0.42, 0.65, 0.84].map((ratio, idx) => (
+            <line
+              key={idx}
+              x1={boardStartX + 4}
+              y1={boardY + boardH * ratio}
+              x2={width - rightPad - 4}
+              y2={boardY + boardH * ratio}
+              stroke="#ffffff"
+              strokeWidth="0.7"
+              opacity="0.045"
+              pointerEvents="none"
+            />
+          ))}
 
-          {/* Spotlight Highlight Band on Active Fret Column */}
-          {targetFret !== undefined && targetFret > 0 && targetFret <= fretsCount && (
+          {/* Active Fret Column Spotlight Band (bright monochrome wash on dark wood) */}
+          {targetFret !== undefined && targetFret >= startFret && targetFret <= endFret && (
             <rect
-              x={fretWires[targetFret - 1] + 1}
-              y={topPad - 8}
-              width={Math.max(4, fretWires[targetFret] - fretWires[targetFret - 1] - 2)}
-              height={height - topPad - bottomPad + 16}
-              fill="var(--fg-primary)"
-              opacity="0.09"
+              x={fretLeftX(targetFret) + 1.5}
+              y={boardY + 1.5}
+              width={Math.max(6, fretW - 3)}
+              height={boardH - 3}
+              fill="#ffffff"
+              opacity="0.13"
               pointerEvents="none"
             />
           )}
 
-          {/* Top Open-String Header Pill */}
-          <g>
-            {targetFret === 0 && (
+          {/* Open-String Lane & Ivory Nut (when showing from fret 1) OR Neck Continuation indicator */}
+          {showOpenLane ? (
+            <>
               <rect
-                x={fretCenterX(0) - 18}
-                y={6}
-                width={36}
-                height={17}
-                rx={8.5}
-                fill="var(--inv-bg)"
+                x={leftLabelsW + 4}
+                y={boardY}
+                width={openLaneW - 10}
+                height={boardH}
+                rx="7"
+                fill={targetFret === 0 ? 'var(--bg-pill)' : 'transparent'}
+                stroke={targetFret === 0 ? 'var(--fg-primary)' : 'var(--border-subtle)'}
+                strokeWidth={targetFret === 0 ? '1.5' : '1'}
+                strokeDasharray="3 3"
               />
-            )}
-            <text
-              x={fretCenterX(0)}
-              y={18}
-              textAnchor="middle"
-              fill={targetFret === 0 ? 'var(--inv-fg)' : 'var(--fg-muted)'}
-              fontSize="9.5"
-              fontWeight="700"
-              fontFamily="JetBrains Mono, monospace"
-            >
-              AIRE
-            </text>
-          </g>
 
-          {/* Heavy Realistic Nut (Cejuela) */}
-          <rect
-            x={nutX - 4}
-            y={topPad - 10}
-            width={6}
-            height={height - topPad - bottomPad + 20}
-            rx="2"
-            fill="var(--fg-primary)"
-          />
+              {/* Top AL AIRE Badge */}
+              <g>
+                {targetFret === 0 && (
+                  <rect
+                    x={fretCenterX(0) - 22}
+                    y={compact ? 6 : 9}
+                    width={44}
+                    height={21}
+                    rx={10.5}
+                    fill="var(--inv-bg)"
+                  />
+                )}
+                <text
+                  x={fretCenterX(0)}
+                  y={compact ? 20.5 : 23.5}
+                  textAnchor="middle"
+                  fill={targetFret === 0 ? 'var(--inv-fg)' : 'var(--fg-muted)'}
+                  fontSize="11"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  AIRE
+                </text>
+              </g>
 
-          {/* Frets, Realistic Dot Inlays (3, 5, 7, 9, double 12) & Big TOP Fret Numbers */}
-          {Array.from({ length: fretsCount }, (_, i) => i + 1).map((fret) => {
-            const xWire = fretWires[fret];
+              {/* High-Contrast Ivory/White Guitar Nut (Cejuela) */}
+              <rect
+                x={boardStartX - 6}
+                y={boardY - 2}
+                width={8}
+                height={boardH + 4}
+                rx="2.5"
+                fill="#f2f2f2"
+                stroke="#333333"
+                strokeWidth="1"
+              />
+            </>
+          ) : (
+            /* Continuation Edge when zoomed onto upper frets (e.g., T3–T10 or T5–T12) */
+            <g>
+              <line
+                x1={boardStartX}
+                y1={boardY}
+                x2={boardStartX}
+                y2={boardY + boardH}
+                stroke="#7a7a7a"
+                strokeWidth="2.5"
+                strokeDasharray="6 4"
+              />
+              <text
+                x={boardStartX - 9}
+                y={boardY + boardH / 2 + 4}
+                textAnchor="middle"
+                fill="var(--fg-muted)"
+                fontSize="13"
+                fontWeight="700"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                ···
+              </text>
+            </g>
+          )}
+
+          {/* 100% Symmetric Equal-Width Frets + Bold Pearl-White Inlay Dots + Top Numbers + Bottom Dot Landmarks */}
+          {visibleFrets.map((fret, idx) => {
+            const xRightWire = boardStartX + (idx + 1) * fretW;
             const cx = fretCenterX(fret);
-            const midY = topPad + 2.5 * stringGap;
+            const midY = stringTopY + 2.5 * stringGap;
             const isActiveFret = targetFret === fret;
+            const isDotFret = INLAY_FRETS.has(fret);
+            const dotLabel = DOT_LANDMARK_SHORT[fret];
+
             return (
               <g key={fret}>
-                <line
-                  x1={xWire}
-                  y1={topPad - 9}
-                  x2={xWire}
-                  y2={height - bottomPad + 9}
-                  stroke="var(--fret-wire)"
-                  strokeWidth="1.8"
-                />
-                {INLAY_FRETS.has(fret) && fret !== 12 && (
-                  <circle cx={cx} cy={midY} r="4.8" fill="var(--fret-inlay)" />
+                {/* Metallic Fret Wire */}
+                {idx < visibleCount - 1 && (
+                  <rect
+                    x={xRightWire - 1.5}
+                    y={boardY + 1}
+                    width={3}
+                    height={boardH - 2}
+                    fill="url(#bw-fret-metal)"
+                  />
+                )}
+
+                {/* Large, Unmistakable Bright White Guitar Pearl Inlay Dots (just like your black Ibanez!) */}
+                {isDotFret && fret !== 12 && (
+                  <circle
+                    cx={cx}
+                    cy={midY}
+                    r={compact ? 7 : 9}
+                    fill="#f0f0f0"
+                    opacity={isActiveFret ? 0.98 : 0.84}
+                    pointerEvents="none"
+                  />
                 )}
                 {fret === 12 && (
                   <>
-                    <circle cx={cx} cy={topPad + 1.5 * stringGap} r="4.4" fill="var(--fret-inlay)" />
-                    <circle cx={cx} cy={topPad + 3.5 * stringGap} r="4.4" fill="var(--fret-inlay)" />
+                    <circle
+                      cx={cx}
+                      cy={stringTopY + 1.5 * stringGap}
+                      r={compact ? 6.5 : 8}
+                      fill="#f0f0f0"
+                      opacity={isActiveFret ? 0.98 : 0.84}
+                      pointerEvents="none"
+                    />
+                    <circle
+                      cx={cx}
+                      cy={stringTopY + 3.5 * stringGap}
+                      r={compact ? 6.5 : 8}
+                      fill="#f0f0f0"
+                      opacity={isActiveFret ? 0.98 : 0.84}
+                      pointerEvents="none"
+                    />
                   </>
                 )}
 
-                {/* Big Top Fret Number Pill (just like looking down at your guitar side markers!) */}
+                {/* Big Clear Top Fret Number Pill */}
                 {isActiveFret && (
                   <rect
-                    x={cx - 14}
-                    y={6}
-                    width={28}
-                    height={17}
-                    rx={8.5}
+                    x={cx - 19}
+                    y={compact ? 6 : 9}
+                    width={38}
+                    height={21}
+                    rx={10.5}
                     fill="var(--inv-bg)"
                   />
                 )}
                 <text
                   x={cx}
-                  y={18.5}
+                  y={compact ? 21 : 24.5}
                   textAnchor="middle"
-                  fill={isActiveFret ? 'var(--inv-fg)' : INLAY_FRETS.has(fret) ? 'var(--fg-primary)' : 'var(--fg-muted)'}
-                  fontSize={isActiveFret || INLAY_FRETS.has(fret) ? '11.5' : '10.5'}
-                  fontWeight={isActiveFret || INLAY_FRETS.has(fret) ? '700' : '500'}
+                  fill={isActiveFret ? 'var(--inv-fg)' : isDotFret ? 'var(--fg-primary)' : 'var(--fg-muted)'}
+                  fontSize={isActiveFret ? '14' : isDotFret ? '13.5' : '12.5'}
+                  fontWeight={isActiveFret || isDotFret ? '800' : '600'}
                   fontFamily="JetBrains Mono, monospace"
                 >
                   {fret}
                 </text>
+
+                {/* Bottom Physical Landmark Caption ("1er punto", "2º punto", "Doble punto") */}
+                {dotLabel && (
+                  <text
+                    x={cx}
+                    y={height - (compact ? 6 : 9)}
+                    textAnchor="middle"
+                    fill={isActiveFret ? 'var(--fg-primary)' : 'var(--fg-muted)'}
+                    fontSize={compact ? '9.5' : '10.5'}
+                    fontWeight={isActiveFret ? '700' : '600'}
+                    fontFamily="JetBrains Mono, monospace"
+                  >
+                    ● {dotLabel}
+                  </text>
+                )}
               </g>
             );
           })}
 
-          {/* 6 Strings with Authentic Gauge Thickness (6ª thick wound → 1ª thin steel) */}
+          {/* 6 Strings Inside the Dark Wood Neck (realistic wound bass → thin steel treble) */}
           {orderedStrings.map((str) => {
             const y = stringY(str.stringNumber);
-            // Real gauge thickness tied to actual string number (6 thickest, 1 thinnest)
-            const thickness = 0.95 + (str.stringNumber - 1) * 0.44;
+            const thickness = 1.15 + (str.stringNumber - 1) * 0.48;
             const isTargetString = targetString === str.stringNumber;
             const isVibrating = hitEffect?.stringNumber === str.stringNumber;
             const shortNote = str.name.replace(/\d/, '');
@@ -398,43 +538,44 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
 
             return (
               <g key={str.stringNumber}>
-                {/* String Label Badge on Left */}
+                {/* Crisp String Label Pill on Left */}
                 {isTargetString && (
                   <rect
-                    x={6}
-                    y={y - 10}
-                    width={leftLabelsW - 10}
-                    height={20}
-                    rx={6}
+                    x={2}
+                    y={y - 12}
+                    width={leftLabelsW - 4}
+                    height={24}
+                    rx={7}
                     fill="var(--inv-bg)"
                   />
                 )}
                 <text
-                  x={16}
-                  y={y + 4}
+                  x={leftLabelsW / 2}
+                  y={y + 4.5}
+                  textAnchor="middle"
                   fill={isTargetString ? 'var(--inv-fg)' : 'var(--fg-secondary)'}
-                  fontSize="11.5"
-                  fontWeight={isTargetString ? '700' : '600'}
+                  fontSize="12.5"
+                  fontWeight={isTargetString ? '800' : '600'}
                   fontFamily="JetBrains Mono, monospace"
                 >
                   {str.stringNumber}ª {displayNote}
                 </text>
 
-                {/* String Line */}
+                {/* Metallic String Line on Dark Wood */}
                 <line
                   key={isVibrating ? `vib-${hitEffect?.key}` : 'static'}
                   className={isVibrating ? 'fret-string-vibrating' : undefined}
-                  x1={nutX - 3}
+                  x1={boardStartX - (showOpenLane ? 2 : 0)}
                   y1={y}
                   x2={width - rightPad}
                   y2={y}
-                  stroke={isTargetString ? 'var(--fg-primary)' : 'var(--fret-string)'}
-                  strokeWidth={isVibrating ? thickness + 1.1 : isTargetString ? thickness + 0.55 : thickness}
-                  opacity={targetString !== undefined && !isTargetString ? 0.55 : 1}
+                  stroke={isTargetString ? '#ffffff' : '#9c9c9c'}
+                  strokeWidth={isVibrating ? thickness + 1.3 : isTargetString ? thickness + 0.7 : thickness}
+                  opacity={targetString !== undefined && !isTargetString ? 0.55 : 0.96}
                 />
 
-                {/* Clickable Fret Cells + Scale Dots + Live Detected Note */}
-                {Array.from({ length: fretsCount + 1 }, (_, fret) => {
+                {/* Clickable Cells + Scale Dots + Live Detected Note */}
+                {(showOpenLane ? [0, ...visibleFrets] : visibleFrets).map((fret) => {
                   const cx = fretCenterX(fret);
                   const midi = fretToMidi(str.stringNumber, fret, tuning);
                   const pc = ((midi % 12) + 12) % 12;
@@ -443,8 +584,8 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                   const isTarget = targetString === str.stringNumber && targetFret === fret;
                   const isDetected = detectedMidi !== undefined && detectedMidi > 0 && detectedMidi === midi;
 
-                  const cellX = fret === 0 ? leftLabelsW + 2 : fretWires[fret - 1];
-                  const cellW = fret === 0 ? openLaneW - 4 : fretWires[fret] - fretWires[fret - 1];
+                  const cellX = fret === 0 ? leftLabelsW + 4 : fretLeftX(fret);
+                  const cellW = fret === 0 ? openLaneW - 8 : fretW;
 
                   return (
                     <g
@@ -465,20 +606,20 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                         <circle
                           cx={cx}
                           cy={y}
-                          r={isRoot ? 9.5 : 6.8}
-                          fill={isRoot ? 'var(--inv-bg)' : 'var(--bg-surface)'}
-                          stroke="var(--fg-primary)"
-                          strokeWidth={isRoot ? 2 : 1.4}
+                          r={isRoot ? 11.5 : 8}
+                          fill={isRoot ? '#ffffff' : '#1c1c1c'}
+                          stroke="#ffffff"
+                          strokeWidth={isRoot ? 2.2 : 1.7}
                         />
                       )}
                       {inScale && isRoot && !isTarget && (
                         <text
                           x={cx}
-                          y={y + 3.5}
+                          y={y + 4}
                           textAnchor="middle"
-                          fill="var(--inv-fg)"
-                          fontSize="9.5"
-                          fontWeight="700"
+                          fill="#0a0a0a"
+                          fontSize="11"
+                          fontWeight="800"
                           fontFamily="JetBrains Mono, monospace"
                           pointerEvents="none"
                         >
@@ -489,11 +630,11 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                         <circle
                           cx={cx}
                           cy={y}
-                          r="11.5"
+                          r="14"
                           fill="none"
-                          stroke="var(--fg-primary)"
-                          strokeWidth="1.9"
-                          strokeDasharray="3.5 2.5"
+                          stroke="#ffffff"
+                          strokeWidth="2.2"
+                          strokeDasharray="4 3"
                           pointerEvents="none"
                         />
                       )}
@@ -505,32 +646,32 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
           })}
 
           {/* Upcoming Next-Note Ghost Preview + Trajectory Guide */}
-          {showNextGuide && targetString !== undefined && targetFret !== undefined && (
-            <g pointerEvents="none" opacity="0.62">
+          {showNextGuide && targetString !== undefined && targetFret !== undefined && isFretVisible(targetFret) && (
+            <g pointerEvents="none" opacity="0.72">
               <line
                 x1={fretCenterX(targetFret)}
                 y1={stringY(targetString)}
                 x2={fretCenterX(nextFret!)}
                 y2={stringY(nextString!)}
-                stroke="var(--fg-secondary)"
-                strokeWidth="1.4"
-                strokeDasharray="4 3"
+                stroke="#d4d4d4"
+                strokeWidth="1.8"
+                strokeDasharray="5 4"
               />
               <circle
                 cx={fretCenterX(nextFret!)}
                 cy={stringY(nextString!)}
-                r="10.5"
-                fill="var(--bg-surface)"
-                stroke="var(--fg-primary)"
-                strokeWidth="1.5"
-                strokeDasharray="3 2"
+                r="13"
+                fill={nextFret === 0 ? 'var(--bg-surface)' : '#1a1a1a'}
+                stroke={nextFret === 0 ? 'var(--fg-primary)' : '#ffffff'}
+                strokeWidth="1.8"
+                strokeDasharray="3.5 2.5"
               />
               <text
                 x={fretCenterX(nextFret!)}
-                y={stringY(nextString!) + 3.2}
+                y={stringY(nextString!) + 3.5}
                 textAnchor="middle"
-                fill="var(--fg-secondary)"
-                fontSize="8.5"
+                fill={nextFret === 0 ? 'var(--fg-primary)' : '#e5e5e5'}
+                fontSize="9.5"
                 fontWeight="700"
                 fontFamily="JetBrains Mono, monospace"
               >
@@ -540,22 +681,22 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
           )}
 
           {/* Confirmed Hit Expanding Ripple */}
-          {hitEffect && (
+          {hitEffect && isFretVisible(hitEffect.fret) && (
             <circle
               key={`ripple-${hitEffect.key}`}
               className="fret-confirm-ripple"
               cx={fretCenterX(hitEffect.fret)}
               cy={stringY(hitEffect.stringNumber)}
-              r="15"
+              r="20"
               fill="none"
-              stroke="var(--fg-primary)"
-              strokeWidth="2.4"
+              stroke={hitEffect.fret === 0 ? 'var(--fg-primary)' : '#ffffff'}
+              strokeWidth="2.8"
               pointerEvents="none"
             />
           )}
 
-          {/* Active Target Marker: Clear Hollow Ring for OPEN STRING vs Solid Finger Disc for FRETTED NOTE */}
-          {targetString !== undefined && targetFret !== undefined && (() => {
+          {/* Giant High-Contrast Active Target Marker */}
+          {targetString !== undefined && targetFret !== undefined && isFretVisible(targetFret) && (() => {
             const y = stringY(targetString);
             const cx = fretCenterX(targetFret);
             const isOpen = targetFret === 0;
@@ -567,27 +708,27 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                   className="fret-target-ring"
                   cx={cx}
                   cy={y}
-                  r="16.5"
+                  r={compact ? 18 : 22}
                   fill="none"
-                  stroke="var(--fg-primary)"
-                  strokeWidth="1.8"
+                  stroke={isOpen ? 'var(--fg-primary)' : '#ffffff'}
+                  strokeWidth="2"
                 />
                 {isOpen ? (
                   <>
                     <circle
                       cx={cx}
                       cy={y}
-                      r="13.5"
+                      r={compact ? 14 : 17}
                       fill="var(--bg-surface)"
                       stroke="var(--fg-primary)"
-                      strokeWidth="3"
+                      strokeWidth="3.2"
                     />
                     <text
                       x={cx}
-                      y={y + 4}
+                      y={y + 5}
                       textAnchor="middle"
                       fill="var(--fg-primary)"
-                      fontSize="12"
+                      fontSize="15"
                       fontWeight="800"
                       fontFamily="JetBrains Mono, monospace"
                     >
@@ -599,17 +740,17 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                     <circle
                       cx={cx}
                       cy={y}
-                      r="14"
-                      fill="var(--inv-bg)"
-                      stroke="var(--bg-canvas)"
-                      strokeWidth="2.2"
+                      r={compact ? 15 : 18.5}
+                      fill="#ffffff"
+                      stroke="#0a0a0a"
+                      strokeWidth="2.6"
                     />
                     <text
                       x={cx}
-                      y={y + 4.5}
+                      y={y + 6}
                       textAnchor="middle"
-                      fill="var(--inv-fg)"
-                      fontSize="12.5"
+                      fill="#0a0a0a"
+                      fontSize={compact ? '14' : '16.5'}
                       fontWeight="800"
                       fontFamily="JetBrains Mono, monospace"
                     >
