@@ -23,7 +23,12 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ampEngine, type AudioDeviceOption, type RecordedTake } from '../audio/ampEngine';
+import {
+  ampEngine,
+  type AudioDeviceOption,
+  type InputAudioDiagnostics,
+  type RecordedTake,
+} from '../audio/ampEngine';
 import type { InputChannelMode } from '../audio/presets';
 import { formatSessionTime } from '../practice/progressStore';
 
@@ -50,6 +55,7 @@ interface StudioTopBarProps {
   isConnected: boolean;
   isConnecting: boolean;
   connectError: string | null;
+  inputDiagnostics: InputAudioDiagnostics | null;
   monitorMuted: boolean;
   metronomeRunning: boolean;
   isRecording: boolean;
@@ -86,6 +92,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   isConnected,
   isConnecting,
   connectError,
+  inputDiagnostics,
   monitorMuted,
   metronomeRunning,
   isRecording,
@@ -403,7 +410,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             <strong style={{ color: 'var(--fg-primary)' }}>{activePresetName}</strong> · {activeTuningLabel}
           </span>
 
-          <div className="meter-box" title="Arriba: Entrada Pre-FX · Abajo: Salida Ampli">
+          <div className="meter-box" title="Arriba: Entrada guitarra (Pre-FX) · Abajo: Salida que escuchas (Post-FX)">
             <span className={`led ${isConnected ? 'on live-breath' : ''}`} />
             <canvas ref={meterCanvasRef} width={86} height={12} className="meter-canvas" />
             <span ref={clipTagRef} className="clip-tag">
@@ -417,7 +424,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
           <button
             id="btn-monitor-mute"
             type="button"
-            className={`btn btn-xs ${monitorMuted ? 'btn-dashed' : 'btn-ghost'}`}
+            className={`btn btn-xs ${monitorMuted ? 'btn-inv' : 'btn-ghost'}`}
             onClick={onToggleMonitorMute}
             title="Silencia el monitoreo web si usas Direct Monitor físico en tu Behringer"
           >
@@ -439,6 +446,31 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
           }}
         >
           {connectError}
+        </div>
+      )}
+
+      {!connectError && isConnected && inputDiagnostics?.hasBrowserProcessing && (
+        <div
+          role="status"
+          style={{
+            padding: '4px 12px',
+            borderTop: '1px solid var(--border-strong)',
+            background: 'var(--bg-inset)',
+            color: 'var(--fg-primary)',
+            fontSize: 11,
+            fontWeight: 600,
+          }}
+        >
+          Aviso de audio: el navegador mantuvo activo{' '}
+          {[
+            inputDiagnostics.echoCancellation ? 'Cancelación de eco' : null,
+            inputDiagnostics.noiseSuppression ? 'Supresión de ruido' : null,
+            inputDiagnostics.autoGainControl ? 'Control automático de ganancia' : null,
+          ]
+            .filter(Boolean)
+            .join(' / ')}
+          . En Mac cambia también el ícono naranja de micrófono a modo «Estándar» (no «Aislamiento de voz») para que no
+          corte las cuerdas al vibrar.
         </div>
       )}
     </header>

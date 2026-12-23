@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { ampEngine, type AudioDeviceOption, type RecordedTake } from './audio/ampEngine';
+import {
+  ampEngine,
+  type AudioDeviceOption,
+  type InputAudioDiagnostics,
+  type RecordedTake,
+} from './audio/ampEngine';
 import { getTuningById } from './audio/musicTheory';
 import {
   AMP_PRESETS,
@@ -64,6 +69,7 @@ export const App: React.FC = () => {
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [inputDiagnostics, setInputDiagnostics] = useState<InputAudioDiagnostics | null>(null);
 
   // Rig state
   const [ampSettings, setAmpSettings] = useState<AmpSettings>(() => ({ ...AMP_PRESETS[0].settings }));
@@ -179,6 +185,7 @@ export const App: React.FC = () => {
     if (isConnected) {
       ampEngine.disconnectInput();
       setIsConnected(false);
+      setInputDiagnostics(null);
       return;
     }
     setIsConnecting(true);
@@ -186,6 +193,7 @@ export const App: React.FC = () => {
       const res = await ampEngine.connectInput(selectedDeviceId || undefined, channelMode);
       setDevices(res.devices);
       if (res.activeDeviceId) setSelectedDeviceId(res.activeDeviceId);
+      setInputDiagnostics(res.diagnostics);
       ampEngine.applySettings(ampSettings);
       setIsConnected(true);
     } catch (err) {
@@ -195,6 +203,7 @@ export const App: React.FC = () => {
           : 'No se pudo conectar la entrada de guitarra.',
       );
       setIsConnected(false);
+      setInputDiagnostics(null);
     } finally {
       setIsConnecting(false);
     }
@@ -206,7 +215,8 @@ export const App: React.FC = () => {
       setIsConnecting(true);
       setConnectError(null);
       try {
-        await ampEngine.connectInput(deviceId || undefined, channelMode);
+        const res = await ampEngine.connectInput(deviceId || undefined, channelMode);
+        setInputDiagnostics(res.diagnostics);
         ampEngine.applySettings(ampSettings);
       } catch (err) {
         setConnectError(err instanceof Error ? err.message : 'Error cambiando interfaz.');
@@ -309,6 +319,7 @@ export const App: React.FC = () => {
         isConnected={isConnected}
         isConnecting={isConnecting}
         connectError={connectError}
+        inputDiagnostics={inputDiagnostics}
         monitorMuted={ampSettings.monitorMuted}
         metronomeRunning={quickMetronomeOn}
         isRecording={isRecording}

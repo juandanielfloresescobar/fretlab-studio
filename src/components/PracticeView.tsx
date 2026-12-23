@@ -293,6 +293,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [cleanLoops, setCleanLoops] = useState(0);
   const [celebrationMsg, setCelebrationMsg] = useState<string | null>(null);
   const [liveMidi, setLiveMidi] = useState(0);
+  const [liveNoteText, setLiveNoteText] = useState<string | null>(null);
   const [beatPulse, setBeatPulse] = useState(-1);
 
   const stabilizerRef = useRef(new LiveNoteStabilizer());
@@ -546,10 +547,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isRunning) return;
     let rafId = 0;
+    let lastLiveMidi = 0;
+    let lastLiveSignalTs = 0;
 
-    const loop = () => {
+    const loop = (ts: number) => {
       const cal = calibrationRef.current;
       const ex = exerciseRef.current;
       const curIdx = stepIdxRef.current;
@@ -559,84 +561,95 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         tuning,
         cal.noiseFloorDb,
         440,
-        expectedMidi,
-        stabilizerRef.current.getSuppressedMidi(),
+        isRunning ? expectedMidi : undefined,
+        isRunning ? stabilizerRef.current.getSuppressedMidi() : null,
       );
 
       if (reading) {
-        if (reading.hasSignal && reading.nearestMidi > 0 && reading.clarity >= 0.62) {
-          setLiveMidi(reading.nearestMidi);
-        } else if (!reading.hasSignal) {
-          setLiveMidi((cur) => (cur === 0 ? 0 : 0));
+        if (reading.hasSignal && reading.nearestMidi > 0 && reading.clarity >= 0.58) {
+          lastLiveSignalTs = ts;
+          if (reading.nearestMidi !== lastLiveMidi) {
+            lastLiveMidi = reading.nearestMidi;
+            setLiveMidi(reading.nearestMidi);
+            setLiveNoteText(
+              `${reading.noteNameEs} (${reading.noteName}${reading.octave}) · ${Math.round(reading.frequency)} Hz`,
+            );
+          }
+        } else if (lastLiveMidi !== 0 && ts - lastLiveSignalTs > 260) {
+          lastLiveMidi = 0;
+          setLiveMidi(0);
+          setLiveNoteText(null);
         }
 
-        const beatMs = (60 / Math.max(45, bpmRef.current)) * 1000;
-        const minIntervalMs =
-          modeRef.current === 'wait'
-            ? Math.max(115, Math.min(165, Math.round(beatMs * 0.22)))
-            : Math.max(105, Math.min(155, Math.round(beatMs * 0.2)));
+        if (isRunning) {
+          const beatMs = (60 / Math.max(45, bpmRef.current)) * 1000;
+          const minIntervalMs =
+            modeRef.current === 'wait'
+              ? Math.max(115, Math.min(165, Math.round(beatMs * 0.22)))
+              : Math.max(105, Math.min(155, Math.round(beatMs * 0.2)));
 
-        const shouldEval = stabilizerRef.current.shouldEvaluate(reading, cal, minIntervalMs, expectedMidi);
-        if (shouldEval && step) {
-          if (step.dynamicTarget === 'soft' || step.kind !== 'pick-accent') {
-            baselineDbRef.current = baselineDbRef.current * 0.7 + reading.db * 0.3;
-          }
+          const shouldEval = stabilizerRef.current.shouldEvaluate(reading, cal, minIntervalMs, expectedMidi);
+          if (shouldEval && step) {
+            if (step.dynamicTarget === 'soft' || step.kind !== 'pick-accent') {
+              baselineDbRef.current = baselineDbRef.current * 0.7 + reading.db * 0.3;
+            }
 
-          const target: ExpectedTarget = {
-            kind: step.kind,
-            stepIndex: curIdx,
-            label: step.label,
-            midi: step.midi,
-            chordPitchClasses: step.chordId ? BEGINNER_CHORDS[step.chordId]?.pitchClasses : undefined,
-            expectedTimeMs: modeRef.current === 'play-along' ? stepExpectedTimeRef.current : undefined,
-            dynamicTarget: step.dynamicTarget,
-            baselineDb: baselineDbRef.current,
-            palmMuteExpected: step.palmMute,
-          };
+            const target: ExpectedTarget = {
+              kind: step.kind,
+              stepIndex: curIdx,
+              label: step.label,
+              midi: step.midi,
+              chordPitchClasses: step.chordId ? BEGINNER_CHORDS[step.chordId]?.pitchClasses : undefined,
+              expectedTimeMs: modeRef.current === 'play-along' ? stepExpectedTimeRef.current : undefined,
+              dynamicTarget: step.dynamicTarget,
+              baselineDb: baselineDbRef.current,
+              palmMuteExpected: step.palmMute,
+            };
 
-          const res = evaluateReading(reading, target, cal);
-          const event: AuditEvent = {
-            ...res,
-            id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            flaggedFalseError: false,
-          };
+            const res = evaluateReading(reading, target, cal);
+            const event: AuditEvent = {
+              ...res,
+              id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              flaggedFalseError: false,
+            };
 
-          setLastEvent(event);
-          onRecordAuditEvent(event);
-          setStepVerdicts((prev) => ({ ...prev, [curIdx]: event.verdict }));
+            setLastEvent(event);
+            onRecordAuditEvent(event);
+            setStepVerdicts((prev) => ({ ...prev, [curIdx]: event.verdict }));
 
-          if (event.verdict === 'wrong') {
-            wrongInPassRef.current++;
-          } else if (
-            (event.verdict === 'correct' || event.verdict === 'close') &&
-            step.stringNumber !== undefined &&
-            step.fret !== undefined
-          ) {
-            setHitEffect({ stringNumber: step.stringNumber, fret: step.fret, key: Date.now() });
-          }
+            if (event.verdict === 'wrong') {
+              wrongInPassRef.current++;
+            } else if (
+              (event.verdict === 'correct' || event.verdict === 'close') &&
+              step.stringNumber !== undefined &&
+              step.fret !== undefined
+            ) {
+              setHitEffect({ stringNumber: step.stringNumber, fret: step.fret, key: Date.now() });
+            }
 
-          if (modeRef.current === 'wait' && (event.verdict === 'correct' || event.verdict === 'close')) {
-            stabilizerRef.current.acknowledgeStepAdvance(step.midi, reading.timestampMs);
-            const nextIdx = curIdx + 1;
-            if (nextIdx >= ex.steps.length) {
-              if (wrongInPassRef.current === 0) {
-                setCleanLoops((c) => c + 1);
-                onRecordCleanPass(ex.id, bpmRef.current, ex.steps.length);
-                if (speedTrainerRef.current) {
-                  const bumped = Math.min(165, bpmRef.current + 5);
-                  setBpm(bumped);
-                  triggerCelebration(bumped);
-                } else {
-                  triggerCelebration();
+            if (modeRef.current === 'wait' && (event.verdict === 'correct' || event.verdict === 'close')) {
+              stabilizerRef.current.acknowledgeStepAdvance(step.midi, reading.timestampMs);
+              const nextIdx = curIdx + 1;
+              if (nextIdx >= ex.steps.length) {
+                if (wrongInPassRef.current === 0) {
+                  setCleanLoops((c) => c + 1);
+                  onRecordCleanPass(ex.id, bpmRef.current, ex.steps.length);
+                  if (speedTrainerRef.current) {
+                    const bumped = Math.min(165, bpmRef.current + 5);
+                    setBpm(bumped);
+                    triggerCelebration(bumped);
+                  } else {
+                    triggerCelebration();
+                  }
                 }
+                wrongInPassRef.current = 0;
+                stepIdxRef.current = 0;
+                setStepIdx(0);
+                setStepVerdicts({});
+              } else {
+                stepIdxRef.current = nextIdx;
+                setStepIdx(nextIdx);
               }
-              wrongInPassRef.current = 0;
-              stepIdxRef.current = 0;
-              setStepIdx(0);
-              setStepVerdicts({});
-            } else {
-              stepIdxRef.current = nextIdx;
-              setStepIdx(nextIdx);
             }
           }
         }
@@ -1154,6 +1167,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 PASO {stepIdx + 1}/{exercise.steps.length} · {currentStep?.label}
               </span>
               <span className="mono">{currentStep?.hintEs}</span>
+              {liveNoteText && (
+                <span className="verdict-pill close" style={{ fontSize: 10 }}>
+                  ♪ {liveNoteText}
+                </span>
+              )}
               {isPreviewing && (
                 <button
                   id="btn-preview-to-practice"

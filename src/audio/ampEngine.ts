@@ -14,6 +14,15 @@ export interface AudioDeviceOption {
   isBehringerOrInterface: boolean;
 }
 
+export interface InputAudioDiagnostics {
+  channelCount: number;
+  sampleRate: number;
+  echoCancellation: boolean;
+  noiseSuppression: boolean;
+  autoGainControl: boolean;
+  hasBrowserProcessing: boolean;
+}
+
 export interface StudioTelemetry {
   inputDb: number;
   outputDb: number;
@@ -21,6 +30,11 @@ export interface StudioTelemetry {
   latencyMs: number;
   sampleRate: number;
   waveform: Float32Array;
+  outputWaveform: Float32Array;
+  gateEnabled: boolean;
+  gateOpen: boolean;
+  monitorMuted: boolean;
+  inputDiagnostics: InputAudioDiagnostics | null;
 }
 
 export interface RecordedTake {
@@ -45,6 +59,8 @@ export class GuitarAmpEngine {
   private ch1Gain: GainNode | null = null;
   private ch2Gain: GainNode | null = null;
   private inputBus: GainNode | null = null;
+  private inputChannelCount = 2;
+  private inputDiagnostics: InputAudioDiagnostics | null = null;
 
   // Branch A: Clean Pre-FX analysis chain (feeds Tuner + Anti-False-Error Evaluator)
   private preFxHp: BiquadFilterNode | null = null;
@@ -55,14 +71,13 @@ export class GuitarAmpEngine {
   private inputGainNode: GainNode | null = null;
   private gateNode: AudioWorkletNode | GainNode | null = null;
   private gateUsesWorklet = false;
-  private compDry: GainNode | null = null;
-  private compWet: GainNode | null = null;
+  private gateIsOpen = true;
   private compressor: DynamicsCompressorNode | null = null;
-  private compOut: GainNode | null = null;
 
   private preDriveHp: BiquadFilterNode | null = null;
   private drivePreGain: GainNode | null = null;
   private waveShaper: WaveShaperNode | null = null;
+  private postDriveLp: BiquadFilterNode | null = null;
   private drivePostGain: GainNode | null = null;
 
   private eqBass: BiquadFilterNode | null = null;
@@ -126,6 +141,10 @@ export class GuitarAmpEngine {
   private initialized = false;
   private currentCabinetLoaded: CabinetType = 'bypass';
   private currentReverbLoaded: ReverbType = 'room';
+
+  get currentInputDiagnostics(): InputAudioDiagnostics | null {
+    return this.inputDiagnostics;
+  }
 
   get isReady(): boolean {
     return this.initialized && this.ctx !== null;
@@ -210,43 +229,44 @@ export class GuitarAmpEngine {
     this.inputBus.connect(this.inputGainNode);
 
     if (this.gateUsesWorklet) {
-      this.gateNode = new AudioWorkletNode(ctx, 'noise-gate-processor');
+      const workletGate = new AudioWorkletNode(ctx, 'noise-gate-processor');
+      workletGate.port.onmessage = (ev: MessageEvent<{ open: boolean; enabled: boolean }>) => {
+        this.gateIsOpen = ev.data.enabled ? ev.data.open : true;
+      };
+      this.gateNode = workletGate;
     } else {
       this.gateNode = ctx.createGain();
     }
     this.inputGainNode.connect(this.gateNode);
 
-    // Parallel compressor blend
-    this.compDry = ctx.createGain();
-    this.compWet = ctx.createGain();
+    // Strictly IN-SERIES studio compressor (never mixed parallel with dry -> zero 6ms phase comb-filtering!)
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -24;
-    this.compressor.knee.value = 16;
-    this.compressor.ratio.value = 4.5;
-    this.compressor.attack.value = 0.008;
-    this.compressor.release.value = 0.16;
-    this.compOut = ctx.createGain();
-
-    this.gateNode.connect(this.compDry);
+    this.compressor.threshold.value = 0;
+    this.compressor.knee.value = 0;
+    this.compressor.ratio.value = 1;
+    this.compressor.attack.value = 0.012;
+    this.compressor.release.value = 0.22;
     this.gateNode.connect(this.compressor);
-    this.compressor.connect(this.compWet);
-    this.compDry.connect(this.compOut);
-    this.compWet.connect(this.compOut);
 
-    // Overdrive / Distortion preamp stage
+    // Overdrive / Distortion preamp stage + Post-Drive fizz smoothing filter
     this.preDriveHp = ctx.createBiquadFilter();
     this.preDriveHp.type = 'highpass';
-    this.preDriveHp.frequency.value = 95;
+    this.preDriveHp.frequency.value = 78;
 
     this.drivePreGain = ctx.createGain();
     this.waveShaper = ctx.createWaveShaper();
     this.waveShaper.oversample = '4x';
+    this.postDriveLp = ctx.createBiquadFilter();
+    this.postDriveLp.type = 'lowpass';
+    this.postDriveLp.frequency.value = 18000;
+    this.postDriveLp.Q.value = 0.7;
     this.drivePostGain = ctx.createGain();
 
-    this.compOut.connect(this.preDriveHp);
+    this.compressor.connect(this.preDriveHp);
     this.preDriveHp.connect(this.drivePreGain);
     this.drivePreGain.connect(this.waveShaper);
-    this.waveShaper.connect(this.drivePostGain);
+    this.waveShaper.connect(this.postDriveLp);
+    this.postDriveLp.connect(this.drivePostGain);
 
     // 3-Band Tone Stack
     this.eqBass = ctx.createBiquadFilter();
@@ -266,13 +286,13 @@ export class GuitarAmpEngine {
     this.eqBass.connect(this.eqMid);
     this.eqMid.connect(this.eqTreble);
 
-    // Tube Power-Amp Sag & Cabinet IR Simulator (Stereo Dual-Mic + Room Reflections)
+    // Gentle Tube Power-Amp Sag (transparent on clean presets) & Unity-Gain Cabinet IR Simulator
     this.powerAmpSag = ctx.createDynamicsCompressor();
-    this.powerAmpSag.threshold.value = -16;
-    this.powerAmpSag.knee.value = 18;
-    this.powerAmpSag.ratio.value = 2.6;
-    this.powerAmpSag.attack.value = 0.012;
-    this.powerAmpSag.release.value = 0.14;
+    this.powerAmpSag.threshold.value = 0;
+    this.powerAmpSag.knee.value = 0;
+    this.powerAmpSag.ratio.value = 1;
+    this.powerAmpSag.attack.value = 0.015;
+    this.powerAmpSag.release.value = 0.16;
 
     this.cabConvolver = ctx.createConvolver();
     this.cabConvolver.normalize = false;
@@ -340,19 +360,19 @@ export class GuitarAmpEngine {
     this.reverbDry.connect(this.reverbOut);
     this.reverbWet.connect(this.reverbOut);
 
-    // Master + Brickwall Safety Limiter (protects wired headphones!)
+    // Master + Smooth Headphone Safety Limiter (prevents clipping without squashing guitar dynamics)
     this.masterGain = ctx.createGain();
     this.safetyLimiter = ctx.createDynamicsCompressor();
-    this.safetyLimiter.threshold.value = -1.5;
-    this.safetyLimiter.knee.value = 0;
-    this.safetyLimiter.ratio.value = 20;
-    this.safetyLimiter.attack.value = 0.001;
-    this.safetyLimiter.release.value = 0.05;
+    this.safetyLimiter.threshold.value = -1.0;
+    this.safetyLimiter.knee.value = 3;
+    this.safetyLimiter.ratio.value = 12;
+    this.safetyLimiter.attack.value = 0.002;
+    this.safetyLimiter.release.value = 0.08;
 
     this.monitorGain = ctx.createGain();
     this.postFxAnalyser = ctx.createAnalyser();
     this.postFxAnalyser.fftSize = 1024;
-    this.postFxAnalyser.smoothingTimeConstant = 0.5;
+    this.postFxAnalyser.smoothingTimeConstant = 0.35;
 
     this.reverbOut.connect(this.masterGain);
     this.masterGain.connect(this.monitorGain);
@@ -363,12 +383,12 @@ export class GuitarAmpEngine {
     // Dedicated Stereo Speaker Cabinet + Room Bus for Previews, Chords & Tuner References
     // (Sounds like a real mic'd studio amp speaker while never feeding preFxAnalyser!)
     this.refBus = ctx.createGain();
-    this.refBus.gain.value = 1.15;
+    this.refBus.gain.value = 0.92;
     this.refCabConvolver = ctx.createConvolver();
     this.refCabConvolver.normalize = false;
     this.refRoomConvolver = ctx.createConvolver();
     this.refRoomWet = ctx.createGain();
-    this.refRoomWet.gain.value = 0.18;
+    this.refRoomWet.gain.value = 0.16;
 
     this.refBus.connect(this.refCabConvolver);
     this.refCabConvolver.connect(this.safetyLimiter);
@@ -454,7 +474,11 @@ export class GuitarAmpEngine {
   async connectInput(
     deviceId?: string,
     channelMode: InputChannelMode = this.channelMode,
-  ): Promise<{ devices: AudioDeviceOption[]; activeDeviceId: string | null }> {
+  ): Promise<{
+    devices: AudioDeviceOption[];
+    activeDeviceId: string | null;
+    diagnostics: InputAudioDiagnostics | null;
+  }> {
     await this.ensureInitialized();
     const ctx = this.ctx!;
     if (ctx.state === 'suspended') {
@@ -463,21 +487,50 @@ export class GuitarAmpEngine {
 
     this.disconnectInput();
 
-    const constraints: MediaStreamConstraints = {
-      audio: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-        channelCount: { ideal: 2 },
-      },
-      video: false,
+    const rawAudioConstraints: MediaTrackConstraints = {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 2 },
     };
 
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: rawAudioConstraints,
+      video: false,
+    });
     this.stream = stream;
     const track = stream.getAudioTracks()[0];
-    this.activeDeviceId = track?.getSettings().deviceId ?? deviceId ?? null;
+
+    // Reinforce raw instrument capture (no voice-call noise cancellation / AGC chopping guitar sustain)
+    if (track?.applyConstraints) {
+      try {
+        await track.applyConstraints({
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        });
+      } catch {
+        // Some audio drivers ignore secondary applyConstraints; continue with active stream
+      }
+    }
+
+    const trackSettings = track?.getSettings();
+    const chCount = trackSettings?.channelCount ?? 2;
+    this.inputChannelCount = chCount;
+    this.activeDeviceId = trackSettings?.deviceId ?? deviceId ?? null;
+
+    const echoOn = trackSettings?.echoCancellation === true;
+    const nsOn = trackSettings?.noiseSuppression === true;
+    const agcOn = trackSettings?.autoGainControl === true;
+    this.inputDiagnostics = {
+      channelCount: chCount,
+      sampleRate: trackSettings?.sampleRate ?? ctx.sampleRate,
+      echoCancellation: echoOn,
+      noiseSuppression: nsOn,
+      autoGainControl: agcOn,
+      hasBrowserProcessing: echoOn || nsOn || agcOn,
+    };
 
     this.mediaSource = ctx.createMediaStreamSource(stream);
     this.splitter = ctx.createChannelSplitter(2);
@@ -486,20 +539,19 @@ export class GuitarAmpEngine {
 
     this.mediaSource.connect(this.splitter);
     this.splitter.connect(this.ch1Gain, 0);
-    // If mono hardware only provides 1 channel, connect ch0 safely to ch1Gain and leave ch2 silent
-    const chCount = track?.getSettings().channelCount ?? 2;
     if (chCount >= 2) {
       this.splitter.connect(this.ch2Gain, 1);
-    } else {
-      this.splitter.connect(this.ch2Gain, 0);
+      this.ch2Gain.connect(this.inputBus!);
     }
-
     this.ch1Gain.connect(this.inputBus!);
-    this.ch2Gain.connect(this.inputBus!);
 
     this.setChannelMode(channelMode);
     const devices = await this.listInputDevices();
-    return { devices, activeDeviceId: this.activeDeviceId };
+    return {
+      devices,
+      activeDeviceId: this.activeDeviceId,
+      diagnostics: this.inputDiagnostics,
+    };
   }
 
   disconnectInput(): void {
@@ -527,12 +579,19 @@ export class GuitarAmpEngine {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
     }
+    this.inputDiagnostics = null;
   }
 
   setChannelMode(mode: InputChannelMode): void {
     this.channelMode = mode;
     if (!this.ctx || !this.ch1Gain || !this.ch2Gain) return;
     const now = this.ctx.currentTime;
+    if (this.inputChannelCount < 2) {
+      // Single-channel mono interface: keep full 1.0 unity gain without doubling or silencing
+      this.ch1Gain.gain.setTargetAtTime(1.0, now, 0.01);
+      this.ch2Gain.gain.setTargetAtTime(0.0, now, 0.01);
+      return;
+    }
     if (mode === 'ch1') {
       this.ch1Gain.gain.setTargetAtTime(1.0, now, 0.01);
       this.ch2Gain.gain.setTargetAtTime(0.0, now, 0.01);
@@ -540,8 +599,9 @@ export class GuitarAmpEngine {
       this.ch1Gain.gain.setTargetAtTime(0.0, now, 0.01);
       this.ch2Gain.gain.setTargetAtTime(1.0, now, 0.01);
     } else {
-      this.ch1Gain.gain.setTargetAtTime(0.75, now, 0.01);
-      this.ch2Gain.gain.setTargetAtTime(0.75, now, 0.01);
+      // Full 1.0 unity gain on each input so Behringer INST 2 never drops -2.5 dB in Mix mode
+      this.ch1Gain.gain.setTargetAtTime(1.0, now, 0.01);
+      this.ch2Gain.gain.setTargetAtTime(1.0, now, 0.01);
     }
   }
 
@@ -555,6 +615,9 @@ export class GuitarAmpEngine {
     this.inputGainNode?.gain.setTargetAtTime(next.inputGain, now, 0.012);
 
     // Noise gate (off-thread AudioWorklet)
+    if (!next.gateEnabled) {
+      this.gateIsOpen = true;
+    }
     if (this.gateUsesWorklet && this.gateNode instanceof AudioWorkletNode) {
       const threshParam = this.gateNode.parameters.get('thresholdDb');
       const enParam = this.gateNode.parameters.get('enabled');
@@ -562,41 +625,77 @@ export class GuitarAmpEngine {
       enParam?.setValueAtTime(next.gateEnabled ? 1 : 0, now);
     }
 
-    // Compressor
-    const compWetVal = next.compEnabled ? Math.min(1, next.compAmount / 100) : 0;
-    this.compWet?.gain.setTargetAtTime(compWetVal, now, 0.015);
-    this.compDry?.gain.setTargetAtTime(1 - compWetVal * 0.7, now, 0.015);
-
-    // Pre-drive Tight Low-Cut (145 Hz keeps Drop D / Drop C palm mutes crisp; 78 Hz keeps Blues warm)
-    this.preDriveHp?.frequency.setTargetAtTime(next.tightLowCut ? 145 : 78, now, 0.015);
-
-    // Overdrive / Distortion
-    if (this.waveShaper && this.drivePreGain && this.drivePostGain) {
-      if (!next.driveEnabled || next.driveType === 'clean') {
-        this.waveShaper.curve = createTubeDriveCurve(Math.max(4, next.drive * 0.2), 'clean');
-        this.drivePreGain.gain.setTargetAtTime(1.0 + next.drive * 0.008, now, 0.015);
-        this.drivePostGain.gain.setTargetAtTime(0.95, now, 0.015);
+    // Series studio compressor (transparent ratio=1 when disabled -> zero comb-filtering!)
+    if (this.compressor) {
+      if (!next.compEnabled || next.compAmount <= 0) {
+        this.compressor.threshold.setTargetAtTime(0, now, 0.015);
+        this.compressor.knee.setTargetAtTime(0, now, 0.015);
+        this.compressor.ratio.setTargetAtTime(1, now, 0.015);
       } else {
-        const amount = Math.max(5, next.drive);
+        const amt = Math.min(100, Math.max(0, next.compAmount));
+        const threshold = -10 - (amt / 100) * 16; // -10 .. -26 dB
+        const ratio = 1.5 + (amt / 100) * 3.0; // 1.5:1 .. 4.5:1
+        this.compressor.threshold.setTargetAtTime(threshold, now, 0.015);
+        this.compressor.knee.setTargetAtTime(16, now, 0.015);
+        this.compressor.ratio.setTargetAtTime(ratio, now, 0.015);
+      }
+    }
+
+    // Pre-drive Tight Low-Cut (145 Hz keeps Drop D / Drop C palm mutes crisp; 72 Hz keeps Blues full)
+    this.preDriveHp?.frequency.setTargetAtTime(next.tightLowCut ? 145 : 72, now, 0.015);
+
+    const isClean = !next.driveEnabled || next.driveType === 'clean';
+
+    // Overdrive / Distortion preamp stage + post-drive fizz guard
+    if (this.waveShaper && this.drivePreGain && this.drivePostGain && this.postDriveLp) {
+      if (isClean) {
+        this.waveShaper.curve = null;
+        this.drivePreGain.gain.setTargetAtTime(1.0, now, 0.015);
+        this.drivePostGain.gain.setTargetAtTime(1.0, now, 0.015);
+        this.postDriveLp.frequency.setTargetAtTime(18000, now, 0.015);
+      } else {
+        const amount = Math.max(5, Math.min(100, next.drive));
         this.waveShaper.curve = createTubeDriveCurve(amount, next.driveType);
         const preBoost =
           next.driveType === 'nu-metal'
-            ? 2.8 + (amount / 100) * 10.5
+            ? 1.85 + (amount / 100) * 3.35
             : next.driveType === 'high-gain'
-              ? 2.2 + (amount / 100) * 8.0
+              ? 1.65 + (amount / 100) * 2.85
               : next.driveType === 'crunch'
-                ? 1.6 + (amount / 100) * 5.2
-                : 1.2 + (amount / 100) * 3.0;
+                ? 1.35 + (amount / 100) * 2.15
+                : 1.15 + (amount / 100) * 1.45;
         const postTrim =
           next.driveType === 'nu-metal'
-            ? 0.29
+            ? 0.44
             : next.driveType === 'high-gain'
-              ? 0.34
+              ? 0.5
               : next.driveType === 'crunch'
-                ? 0.46
-                : 0.62;
+                ? 0.62
+                : 0.78;
+        const lpFreq =
+          next.driveType === 'nu-metal'
+            ? 5500
+            : next.driveType === 'high-gain'
+              ? 5800
+              : next.driveType === 'crunch'
+                ? 6200
+                : 6800;
         this.drivePreGain.gain.setTargetAtTime(preBoost, now, 0.015);
         this.drivePostGain.gain.setTargetAtTime(postTrim, now, 0.015);
+        this.postDriveLp.frequency.setTargetAtTime(lpFreq, now, 0.015);
+      }
+    }
+
+    // Power-amp sag: completely open on clean tones, gentle tube compression when driven
+    if (this.powerAmpSag) {
+      if (isClean) {
+        this.powerAmpSag.threshold.setTargetAtTime(0, now, 0.015);
+        this.powerAmpSag.knee.setTargetAtTime(0, now, 0.015);
+        this.powerAmpSag.ratio.setTargetAtTime(1, now, 0.015);
+      } else {
+        this.powerAmpSag.threshold.setTargetAtTime(-12, now, 0.015);
+        this.powerAmpSag.knee.setTargetAtTime(16, now, 0.015);
+        this.powerAmpSag.ratio.setTargetAtTime(1.8, now, 0.015);
       }
     }
 
@@ -605,7 +704,7 @@ export class GuitarAmpEngine {
     this.eqMid?.gain.setTargetAtTime(next.mid, now, 0.015);
     this.eqTreble?.gain.setTargetAtTime(next.treble, now, 0.015);
 
-    // Cabinet IR
+    // Cabinet IR (exact 0 dB passband unity gain)
     if (this.cabConvolver && this.cabWet && this.cabDry) {
       if (next.cabinet === 'bypass') {
         this.cabWet.gain.setTargetAtTime(0, now, 0.02);
@@ -624,12 +723,12 @@ export class GuitarAmpEngine {
     }
 
     // Chorus
-    const chorusWetVal = next.chorusEnabled ? (next.chorusMix / 100) * 0.75 : 0;
+    const chorusWetVal = next.chorusEnabled ? (next.chorusMix / 100) * 0.72 : 0;
     this.chorusWet?.gain.setTargetAtTime(chorusWetVal, now, 0.02);
-    this.chorusDry?.gain.setTargetAtTime(1 - chorusWetVal * 0.25, now, 0.02);
+    this.chorusDry?.gain.setTargetAtTime(1 - chorusWetVal * 0.22, now, 0.02);
 
     // Delay
-    const delayMixVal = next.delayEnabled ? (next.delayMix / 100) * 0.85 : 0;
+    const delayMixVal = next.delayEnabled ? (next.delayMix / 100) * 0.8 : 0;
     this.delayNode?.delayTime.setTargetAtTime(next.delayTimeMs / 1000, now, 0.03);
     this.delayFeedbackNode?.gain.setTargetAtTime(
       next.delayEnabled ? Math.min(0.75, next.delayFeedback / 100) : 0,
@@ -648,9 +747,9 @@ export class GuitarAmpEngine {
           this.currentReverbLoaded = next.reverbType;
         }
       }
-      const revWetVal = next.reverbEnabled ? (next.reverbMix / 100) * 0.95 : 0;
+      const revWetVal = next.reverbEnabled ? (next.reverbMix / 100) * 0.85 : 0;
       this.reverbWet.gain.setTargetAtTime(revWetVal, now, 0.02);
-      this.reverbDry.gain.setTargetAtTime(1.0 - revWetVal * 0.25, now, 0.02);
+      this.reverbDry.gain.setTargetAtTime(1.0 - revWetVal * 0.18, now, 0.02);
     }
 
     // Master & direct monitor mute
@@ -719,7 +818,7 @@ export class GuitarAmpEngine {
 
   readPitch(
     tuning: GuitarTuning = GUITAR_TUNINGS[0],
-    noiseFloorDb = -58,
+    noiseFloorDb = -64,
     a4Hz = 440,
     targetMidi?: number,
     suppressedMidi?: number | null,
@@ -745,6 +844,11 @@ export class GuitarAmpEngine {
         latencyMs: 0,
         sampleRate: 48000,
         waveform: this.waveBuf,
+        outputWaveform: this.outBuf,
+        gateEnabled: this.settings.gateEnabled,
+        gateOpen: true,
+        monitorMuted: this.settings.monitorMuted,
+        inputDiagnostics: this.inputDiagnostics,
       };
     }
 
@@ -784,6 +888,11 @@ export class GuitarAmpEngine {
       latencyMs,
       sampleRate: this.ctx.sampleRate,
       waveform: this.waveBuf,
+      outputWaveform: this.outBuf,
+      gateEnabled: this.settings.gateEnabled,
+      gateOpen: !this.settings.gateEnabled || this.gateIsOpen,
+      monitorMuted: this.settings.monitorMuted,
+      inputDiagnostics: this.inputDiagnostics,
     };
   }
 
@@ -849,34 +958,54 @@ export class GuitarAmpEngine {
 }
 
 /**
- * Generates an asymmetric tube / recto saturation transfer curve.
+ * Generates a zero-DC-offset asymmetric 12AX7 tube / rectifier saturation transfer curve.
+ * Uses odd length (2049) so index 1024 maps strictly to x=0 -> y=0 (zero idle DC thump).
  */
-function createTubeDriveCurve(amount: number, type: DriveType): Float32Array<ArrayBuffer> {
-  const n = 2048;
+export function createTubeDriveCurve(amount: number, type: DriveType): Float32Array<ArrayBuffer> {
+  const n = 2049;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
+  const clamped = Math.max(0, Math.min(100, amount));
+
+  if (type === 'clean') {
+    for (let i = 0; i < n; i++) {
+      curve[i] = (i / (n - 1)) * 2 - 1;
+    }
+    return curve;
+  }
+
   const driveFactor =
     type === 'nu-metal'
-      ? 1 + (amount / 100) * 36
+      ? 3.6 + (clamped / 100) * 7.4
       : type === 'high-gain'
-        ? 1 + (amount / 100) * 26
+        ? 3.2 + (clamped / 100) * 6.0
         : type === 'crunch'
-          ? 1 + (amount / 100) * 14
-          : type === 'tube'
-            ? 1 + (amount / 100) * 7
-            : 1 + (amount / 100) * 1.6;
+          ? 2.4 + (clamped / 100) * 4.4
+          : 1.6 + (clamped / 100) * 3.0;
 
+  const bias = type === 'tube' ? 0.08 : type === 'crunch' ? 0.07 : 0.05;
+  const biasOffset = Math.tanh(bias);
+  const stage2Scale = type === 'nu-metal' ? 1.25 : type === 'high-gain' ? 1.12 : 1.0;
+  const stage2Norm = stage2Scale > 1 ? Math.tanh(stage2Scale) : 1;
+
+  let maxAbs = 0;
   for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
-    const biased = x * driveFactor + (type === 'clean' ? 0 : 0.09);
-    let y = Math.tanh(biased) - (type === 'clean' ? 0 : Math.tanh(0.09));
-    if (type === 'high-gain') {
-      y = Math.tanh(y * 1.45);
-    } else if (type === 'nu-metal') {
-      // Aggressive dual-stage rectifier clipping with tight symmetry for palm-mute chug
-      y = Math.tanh(y * 1.95);
+    const x = (i / (n - 1)) * 2 - 1;
+    let y = Math.tanh(x * driveFactor + bias) - biasOffset;
+    if (stage2Scale > 1) {
+      y = Math.tanh(y * stage2Scale) / stage2Norm;
     }
-    curve[i] = Math.max(-1, Math.min(1, y));
+    curve[i] = y;
+    const a = Math.abs(y);
+    if (a > maxAbs) maxAbs = a;
   }
+
+  if (maxAbs > 1e-6) {
+    const inv = 0.98 / maxAbs;
+    for (let i = 0; i < n; i++) {
+      curve[i] *= inv;
+    }
+  }
+  curve[(n - 1) / 2] = 0;
   return curve;
 }
 

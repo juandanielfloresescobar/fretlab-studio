@@ -309,7 +309,15 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                 {targetPickDir ? ` · ${targetPickDir === 'down' ? '↓ Abajo' : '↑ Arriba'}` : ''}
                 {targetPalmMute ? ' · PM' : ''}
               </span>
-            ) : (
+            ) : detectedMidi && detectedMidi > 0 ? (() => {
+              const liveInfo = midiToNoteInfo(detectedMidi);
+              return (
+                <span className="mono-strong" style={{ fontSize: 11.5 }}>
+                  ♪ Sonando en vivo: {liveInfo.nameEs} ({liveInfo.name}
+                  {liveInfo.octave})
+                </span>
+              );
+            })() : (
               <span className="mono" style={{ fontSize: 10.5 }}>
                 Escala real de 22 trastes · Puntos: 3, 5, 7, 9, doble 12, 15, 17, 19, 21
               </span>
@@ -757,18 +765,36 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                           R
                         </text>
                       )}
-                      {isDetected && !isTarget && (
-                        <circle
-                          cx={cx}
-                          cy={cy}
-                          r={Math.max(8, Math.min(13, cellW * 0.42))}
-                          fill="none"
-                          stroke="#ffffff"
-                          strokeWidth="2"
-                          strokeDasharray="3.5 2.5"
-                          pointerEvents="none"
-                        />
-                      )}
+                      {isDetected && !isTarget && (() => {
+                        const detR = Math.max(8.5, Math.min(13, cellW * 0.42));
+                        const detInfo = midiToNoteInfo(midi);
+                        return (
+                          <g pointerEvents="none">
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={detR}
+                              fill="#0a0a0a"
+                              stroke="#ffffff"
+                              strokeWidth="2.2"
+                              strokeDasharray="4 2"
+                            />
+                            {detR >= 9.5 && (
+                              <text
+                                x={cx}
+                                y={cy + 3.1}
+                                textAnchor="middle"
+                                fill="#ffffff"
+                                fontSize={detR >= 11 ? '8.5' : '7.5'}
+                                fontWeight="800"
+                                fontFamily="JetBrains Mono, monospace"
+                              >
+                                {detInfo.name}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })()}
                     </g>
                   );
                 })}

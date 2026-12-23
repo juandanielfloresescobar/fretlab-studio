@@ -65,21 +65,36 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
 }) => {
   const [showSaveBox, setShowSaveBox] = useState(false);
   const [savingName, setSavingName] = useState('');
+  const [scopeMode, setScopeMode] = useState<'output' | 'input'>('output');
+  const [liveMidi, setLiveMidi] = useState(0);
+  const [liveNoteBadge, setLiveNoteBadge] = useState<string | null>(null);
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gateStatusRef = useRef<HTMLSpanElement | null>(null);
   const themeRef = useRef(theme);
+  const scopeModeRef = useRef(scopeMode);
+  const tuningIdRef = useRef(tuningId);
+  const noiseFloorRef = useRef(noiseFloorDb);
 
   useEffect(() => {
     themeRef.current = theme;
-  }, [theme]);
+    scopeModeRef.current = scopeMode;
+    tuningIdRef.current = tuningId;
+    noiseFloorRef.current = noiseFloorDb;
+  }, [theme, scopeMode, tuningId, noiseFloorDb]);
 
   const patch = (partial: Partial<AmpSettings>) => {
     onChangeSettings({ ...settings, ...partial });
   };
 
-  // Monochrome 60fps Pre-FX oscilloscope
+  // Monochrome 60fps dual-trace oscilloscope (shows what you ACTUALLY hear + subtle Pre-FX reference) & live note readout
   useEffect(() => {
     let rafId = 0;
-    const renderScope = () => {
+    let frame = 0;
+    let lastMidi = 0;
+    let lastSignalTs = 0;
+
+    const renderScope = (ts: number) => {
+      const tel = ampEngine.readTelemetry();
       const canvas = scopeCanvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
@@ -87,8 +102,8 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
           const isDark = themeRef.current === 'dark';
           const w = canvas.width;
           const h = canvas.height;
-          const tel = ampEngine.readTelemetry();
-          const buf = tel.waveform;
+          const primaryBuf = scopeModeRef.current === 'output' ? tel.outputWaveform : tel.waveform;
+          const secondaryBuf = scopeModeRef.current === 'output' ? tel.waveform : tel.outputWaveform;
 
           ctx.fillStyle = isDark ? '#050505' : '#ececec';
           ctx.fillRect(0, 0, w, h);
@@ -100,19 +115,61 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
           ctx.lineTo(w, h / 2);
           ctx.stroke();
 
-          ctx.strokeStyle = isDark ? '#ffffff' : '#0a0a0a';
-          ctx.lineWidth = tel.isClipping ? 2.4 : 1.5;
+          // Faint secondary ghost trace so you can immediately compare raw input vs audible amp output
+          ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.2)';
+          ctx.lineWidth = 1;
           ctx.beginPath();
-          const slice = w / buf.length;
-          for (let i = 0; i < buf.length; i++) {
+          const sliceSec = w / secondaryBuf.length;
+          for (let i = 0; i < secondaryBuf.length; i++) {
+            const x = i * sliceSec;
+            const y = h / 2 - secondaryBuf[i] * (h * 0.44);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+
+          // Crisp primary waveform
+          ctx.strokeStyle = isDark ? '#ffffff' : '#0a0a0a';
+          ctx.lineWidth = tel.isClipping ? 2.4 : 1.65;
+          ctx.beginPath();
+          const slice = w / primaryBuf.length;
+          for (let i = 0; i < primaryBuf.length; i++) {
             const x = i * slice;
-            const y = h / 2 - buf[i] * (h * 0.44);
+            const y = h / 2 - primaryBuf[i] * (h * 0.44);
             if (i === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
           ctx.stroke();
         }
       }
+
+      frame++;
+      if (frame % 6 === 0) {
+        if (gateStatusRef.current) {
+          gateStatusRef.current.textContent = tel.monitorMuted
+            ? 'MUTE WEB'
+            : tel.gateEnabled
+              ? tel.gateOpen
+                ? 'GATE ABIERTA'
+                : 'GATE CERRADA'
+              : 'SUSTAIN LIBRE';
+        }
+
+        const reading = ampEngine.readPitch(getTuningById(tuningIdRef.current), noiseFloorRef.current);
+        if (reading && reading.hasSignal && reading.nearestMidi > 0 && reading.clarity >= 0.58) {
+          lastSignalTs = ts;
+          if (reading.nearestMidi !== lastMidi) {
+            lastMidi = reading.nearestMidi;
+            setLiveMidi(reading.nearestMidi);
+            setLiveNoteBadge(`${reading.noteNameEs} (${reading.noteName}${reading.octave}) · ${Math.round(reading.frequency)} Hz`);
+          }
+        } else if (lastMidi !== 0 && ts - lastSignalTs > 260) {
+          lastMidi = 0;
+          setLiveMidi(0);
+          setLiveNoteBadge(null);
+        }
+      }
+
       rafId = requestAnimationFrame(renderScope);
     };
     rafId = requestAnimationFrame(renderScope);
@@ -325,9 +382,9 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
                 label="Entrada"
                 value={settings.inputGain}
                 min={0.2}
-                max={2.4}
+                max={3.5}
                 step={0.05}
-                defaultValue={1.0}
+                defaultValue={1.3}
                 unit="x"
                 onChange={(v) => patch({ inputGain: v })}
               />
@@ -522,7 +579,14 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
         {/* Bottom Compact Test Fretboard & Chord Audition */}
         <section className="panel panel-flex" style={{ flex: 1 }} aria-label="Probador de tono interactivo">
           <div className="panel-head">
-            <h2 className="panel-title">Probador de Tono (Clic en traste o acorde)</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <h2 className="panel-title">Probador de Tono (Clic o toca tu guitarra)</h2>
+              {liveNoteBadge && (
+                <span className="verdict-pill correct" style={{ fontSize: 10 }}>
+                  ♪ {liveNoteBadge}
+                </span>
+              )}
+            </div>
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {(['E7', 'A7', 'B7', 'D5Drop', 'F5Drop', 'G5Drop'] as const).map((ch) => (
                 <button key={ch} type="button" className="btn btn-xs" onClick={() => handlePluckChord(ch)}>
@@ -544,13 +608,14 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
           <FretboardSvg
             compact
             tuningId={tuningId}
+            detectedMidi={liveMidi}
             interactive
             onPluckFret={(_s, _f, midi) => void ampEngine.playDemoNote(midi, 0.78, 1.8)}
           />
         </section>
       </div>
 
-      {/* Right Column: Tuner + Live Scope */}
+      {/* Right Column: Tuner + Live Output Scope */}
       <div className="col-stack">
         <ChromaticTuner
           noiseFloorDb={noiseFloorDb}
@@ -558,15 +623,40 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
           onTuningChange={onTuningChange}
         />
 
-        <section className="panel" aria-label="Osciloscopio de entrada">
+        <section className="panel" aria-label="Osciloscopio de salida y entrada">
           <div className="panel-head" style={{ marginBottom: 5 }}>
-            <h2 className="panel-title">Señal Pre-FX</h2>
-            <span className="mono">48 kHz · Directo</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <h2 className="panel-title">{scopeMode === 'output' ? 'Lo que escuchas' : 'Entrada cruda'}</h2>
+              <span ref={gateStatusRef} className="mono" style={{ fontSize: 9.5 }}>
+                SUSTAIN LIBRE
+              </span>
+            </div>
+            <div className="segmented" role="group" aria-label="Fuente del osciloscopio">
+              <button
+                id="btn-scope-output"
+                type="button"
+                className={scopeMode === 'output' ? 'active' : ''}
+                onClick={() => setScopeMode('output')}
+                title="Muestra exactamente la onda de audio que sale hacia tus auriculares"
+              >
+                Salida
+              </button>
+              <button
+                id="btn-scope-input"
+                type="button"
+                className={scopeMode === 'input' ? 'active' : ''}
+                onClick={() => setScopeMode('input')}
+                title="Muestra la señal directa de tu guitarra antes del amplificador"
+              >
+                Entrada
+              </button>
+            </div>
           </div>
-          <canvas ref={scopeCanvasRef} width={280} height={54} className="scope-canvas" />
-          <p className="mono" style={{ margin: '6px 0 0', lineHeight: 1.35 }}>
-            Behringer UM2/UMC22: usa <strong>Ch 2 · Inst</strong> si conectas en INST 2. Presets rápidos con teclas{' '}
-            <strong>1–5</strong> (Blues) y <strong>6–0</strong> (Nu Metal).
+          <canvas ref={scopeCanvasRef} width={280} height={52} className="scope-canvas" />
+          <p className="mono" style={{ margin: '5px 0 0', lineHeight: 1.32, fontSize: 10 }}>
+            <strong>Behringer:</strong> usa <strong>Ch 2 · Inst</strong> y apaga Direct Monitor.{' '}
+            <strong>Mac:</strong> en el ícono naranja de micrófono elige <strong>Estándar</strong> (no «Aislamiento de
+            voz») para no cortar las cuerdas al vibrar.
           </p>
         </section>
       </div>
