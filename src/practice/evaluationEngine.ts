@@ -149,7 +149,10 @@ export function evaluateReading(
       ? Math.max(0.58, profile.minClarity - 0.1)
       : profile.minClarity;
 
-  if (!reading.hasSignal || reading.frequency <= 0 || reading.clarity < effectiveMinClarity) {
+  const expectedFreq = midiToFrequency(target.midi);
+  const monophonicUsable = reading.hasSignal && reading.frequency > 0 && reading.clarity >= effectiveMinClarity;
+
+  if (!monophonicUsable && !reading.polyphonicTargetMatch) {
     const reason =
       reading.db < profile.noiseFloorDb + 4
         ? 'Señal muy baja cerca del piso de ruido — no se penalizó.'
@@ -172,11 +175,11 @@ export function evaluateReading(
     };
   }
 
-  const expectedFreq = midiToFrequency(target.midi);
-  let effectiveCents = centsBetween(reading.frequency, expectedFreq);
+  let effectiveCents = monophonicUsable ? centsBetween(reading.frequency, expectedFreq) : 9999;
   let octaveShieldTriggered = false;
+  let polyphonicRecovered = false;
 
-  if (profile.octaveHarmonicShield && Math.abs(effectiveCents) > 600) {
+  if (monophonicUsable && profile.octaveHarmonicShield && Math.abs(effectiveCents) > 600) {
     const upOctaveCents = centsBetween(reading.frequency, midiToFrequency(target.midi + 12));
     const downOctaveCents = centsBetween(reading.frequency, midiToFrequency(target.midi - 12));
     if (Math.abs(upOctaveCents) <= profile.closeToleranceCents) {
@@ -188,9 +191,18 @@ export function evaluateReading(
     }
   }
 
+  if (reading.polyphonicTargetMatch && (!monophonicUsable || Math.abs(effectiveCents) > profile.pitchToleranceCents)) {
+    effectiveCents = 0;
+    polyphonicRecovered = true;
+  }
+
   const roundedCents = Math.round(effectiveCents);
   const absCents = Math.abs(roundedCents);
-  const detectedInfo = midiToNoteInfo(reading.nearestMidi);
+  const resolvedMidi = polyphonicRecovered ? target.midi : reading.nearestMidi;
+  const resolvedFreqHz = polyphonicRecovered
+    ? Math.round(expectedFreq * 10) / 10
+    : Math.round(reading.frequency * 10) / 10;
+  const detectedInfo = midiToNoteInfo(resolvedMidi);
   const detectedLabel = `${detectedInfo.nameEs} (${detectedInfo.name}${detectedInfo.octave})`;
 
   if (absCents <= profile.pitchToleranceCents) {
@@ -334,13 +346,15 @@ export function evaluateReading(
       };
     }
 
-    const techniqueReason = octaveShieldTriggered
-      ? 'Nota correcta (escudo de 2º armónico evitó falso error en cuerda grave).'
-      : reading.clarity < 0.8
-        ? 'Nota correcta, pero con ligero trasteo — acerca el dedo justo detrás de la varilla derecha del traste.'
-        : roundedCents >= 14
-          ? `Nota correcta, algo tensa (+${roundedCents}¢) — relaja un poco la presión del dedo y evita jalar la cuerda.`
-          : 'Nota limpia y dentro de afinación.';
+    const techniqueReason = polyphonicRecovered
+      ? 'Nota correcta (detectada sin necesidad de apagar la cuerda anterior).'
+      : octaveShieldTriggered
+        ? 'Nota correcta (escudo de 2º armónico evitó falso error en cuerda grave).'
+        : reading.clarity < 0.8
+          ? 'Nota correcta, pero con ligero trasteo — acerca el dedo justo detrás de la varilla derecha del traste.'
+          : roundedCents >= 14
+            ? `Nota correcta, algo tensa (+${roundedCents}¢) — relaja un poco la presión del dedo y evita jalar la cuerda.`
+            : 'Nota limpia y dentro de afinación.';
 
     return {
       timestampMs: now,
@@ -348,9 +362,9 @@ export function evaluateReading(
       expectedLabel: target.label,
       expectedMidi: target.midi,
       detectedLabel,
-      detectedMidi: reading.nearestMidi,
-      detectedFreqHz: Math.round(reading.frequency * 10) / 10,
-      clarity: reading.clarity,
+      detectedMidi: resolvedMidi,
+      detectedFreqHz: resolvedFreqHz,
+      clarity: polyphonicRecovered ? Math.max(reading.clarity, 0.85) : reading.clarity,
       db: Math.round(reading.db * 10) / 10,
       centsOff: roundedCents,
       timingOffsetMs,
@@ -477,51 +491,135 @@ function evaluateChordReading(
 export class LiveNoteStabilizer {
   private lastMidi = -1;
   private stableCount = 0;
+  private polyStableCount = 0;
   private lastTriggerAt = 0;
   private attackStartedAt = 0;
   private prevDb = -100;
+  private envelopeDb = -100;
   private latchedMidi: number | null = null;
   private suppressedTailMidi: number | null = null;
+  private recentTails: Array<{ midi: number; expiresAt: number }> = [];
+  private peakClaritySinceLatch = 0;
+  private clarityDippedSinceLatch = false;
 
   reset(): void {
     this.lastMidi = -1;
     this.stableCount = 0;
+    this.polyStableCount = 0;
     this.lastTriggerAt = 0;
     this.attackStartedAt = 0;
     this.prevDb = -100;
+    this.envelopeDb = -100;
     this.latchedMidi = null;
     this.suppressedTailMidi = null;
+    this.recentTails = [];
+    this.peakClaritySinceLatch = 0;
+    this.clarityDippedSinceLatch = false;
+  }
+
+  getSuppressedMidi(): number | null {
+    return this.suppressedTailMidi ?? this.latchedMidi;
   }
 
   acknowledgeStepAdvance(previousMidi: number, nowMs: number): void {
     this.suppressedTailMidi = previousMidi;
     this.latchedMidi = previousMidi;
     this.stableCount = 0;
+    this.polyStableCount = 0;
     this.lastTriggerAt = nowMs;
+    this.peakClaritySinceLatch = 0.9;
+    this.clarityDippedSinceLatch = false;
+    this.recentTails = [
+      ...this.recentTails.filter((t) => t.midi !== previousMidi && t.expiresAt > nowMs).slice(-1),
+      { midi: previousMidi, expiresAt: nowMs + 1400 },
+    ];
   }
 
-  shouldEvaluate(reading: PitchReading, profile: CalibrationProfile, minIntervalMs = 210): boolean {
+  shouldEvaluate(
+    reading: PitchReading,
+    profile: CalibrationProfile,
+    minIntervalMs = 210,
+    expectedMidi?: number,
+  ): boolean {
     const now = reading.timestampMs;
+    const effectiveRecentDb = reading.recentDb ?? reading.db;
     const dbJump = reading.db - this.prevDb;
-    const isFreshPluck = dbJump >= 4.2 && reading.db > profile.noiseFloorDb + 3;
     this.prevDb = reading.db;
 
-    if (isFreshPluck) {
-      this.attackStartedAt = now;
-      this.stableCount = 0;
-      this.latchedMidi = null;
-      this.suppressedTailMidi = null;
+    if (this.recentTails.length > 0) {
+      this.recentTails = this.recentTails.filter((t) => t.expiresAt > now);
     }
 
-    if (!reading.hasSignal || reading.db < profile.noiseFloorDb) {
+    if (!reading.hasSignal || (reading.db < profile.noiseFloorDb && effectiveRecentDb < profile.noiseFloorDb)) {
       this.stableCount = 0;
+      this.polyStableCount = 0;
       this.lastMidi = -1;
       this.latchedMidi = null;
       this.suppressedTailMidi = null;
+      this.recentTails = [];
+      this.envelopeDb = -100;
+      this.peakClaritySinceLatch = 0;
+      this.clarityDippedSinceLatch = false;
       return false;
     }
 
-    if (now - this.attackStartedAt < 28) {
+    const aboveFloor = effectiveRecentDb > profile.noiseFloorDb + 3 || reading.db > profile.noiseFloorDb + 3;
+    const canUnlockLatch = this.latchedMidi === null || now - this.lastTriggerAt >= Math.min(85, minIntervalMs * 0.7);
+
+    // Track brief clarity dip when pick/thumb contacts an already-vibrating string
+    if (this.latchedMidi !== null) {
+      if (reading.clarity > this.peakClaritySinceLatch) {
+        this.peakClaritySinceLatch = reading.clarity;
+      }
+      if (
+        now - this.lastTriggerAt >= Math.min(75, minIntervalMs * 0.55) &&
+        reading.clarity < Math.max(0.58, this.peakClaritySinceLatch - 0.14)
+      ) {
+        this.clarityDippedSinceLatch = true;
+      }
+    }
+
+    const legacyJump = dbJump >= 4.2;
+    const subFrameJump = canUnlockLatch && reading.onsetDbDelta !== undefined && reading.onsetDbDelta >= 2.8;
+    const envelopeJump =
+      canUnlockLatch &&
+      reading.recentDb !== undefined &&
+      this.envelopeDb > -95 &&
+      reading.recentDb - this.envelopeDb >= 2.6 &&
+      (reading.onsetDbDelta ?? 0) >= 1.0;
+    const hfTransient =
+      canUnlockLatch &&
+      reading.transientFlux !== undefined &&
+      reading.transientFlux >= 0.08 &&
+      (reading.onsetDbDelta ?? 0) >= 1.2;
+    const clarityReAttack =
+      this.latchedMidi !== null &&
+      this.clarityDippedSinceLatch &&
+      now - this.lastTriggerAt >= minIntervalMs &&
+      reading.clarity >= profile.minClarity &&
+      (reading.onsetDbDelta ?? 0) >= -0.4 &&
+      (expectedMidi === undefined || reading.nearestMidi === expectedMidi);
+
+    const isFreshPluck = aboveFloor && (legacyJump || subFrameJump || envelopeJump || hfTransient || clarityReAttack);
+
+    if (this.envelopeDb <= -95 || effectiveRecentDb > this.envelopeDb) {
+      this.envelopeDb = effectiveRecentDb;
+    } else {
+      this.envelopeDb = this.envelopeDb * 0.85 + effectiveRecentDb * 0.15;
+    }
+
+    if (isFreshPluck) {
+      this.attackStartedAt = clarityReAttack ? now - 30 : now;
+      this.stableCount = 0;
+      this.polyStableCount = 0;
+      this.latchedMidi = null;
+      this.suppressedTailMidi = null;
+      this.clarityDippedSinceLatch = false;
+      this.peakClaritySinceLatch = reading.clarity;
+    }
+
+    const attackMaskMs = reading.onsetDbDelta !== undefined ? 16 : 28;
+    if (now - this.attackStartedAt < attackMaskMs) {
       return false;
     }
 
@@ -529,9 +627,39 @@ export class LiveNoteStabilizer {
       return false;
     }
 
-    const currentMidi = reading.nearestMidi;
+    // Polyphonic ring-through path: target note clearly enters while previous string is still ringing
+    if (
+      expectedMidi !== undefined &&
+      expectedMidi > 0 &&
+      expectedMidi !== this.suppressedTailMidi &&
+      expectedMidi !== this.latchedMidi &&
+      reading.polyphonicTargetMatch
+    ) {
+      this.polyStableCount++;
+      if (this.polyStableCount >= 2) {
+        this.lastTriggerAt = now;
+        this.stableCount = 0;
+        this.polyStableCount = 0;
+        this.latchedMidi = expectedMidi;
+        this.suppressedTailMidi = null;
+        this.peakClaritySinceLatch = reading.clarity;
+        this.clarityDippedSinceLatch = false;
+        return true;
+      }
+    } else {
+      this.polyStableCount = 0;
+    }
 
-    if (currentMidi > 0 && (currentMidi === this.suppressedTailMidi || currentMidi === this.latchedMidi)) {
+    const currentMidi = reading.nearestMidi;
+    const isRecentOldTail =
+      expectedMidi !== undefined &&
+      currentMidi !== expectedMidi &&
+      this.recentTails.some((t) => t.midi === currentMidi);
+
+    if (
+      currentMidi > 0 &&
+      (currentMidi === this.suppressedTailMidi || currentMidi === this.latchedMidi || isRecentOldTail)
+    ) {
       return false;
     }
 
@@ -546,10 +674,18 @@ export class LiveNoteStabilizer {
       this.stableCount = 1;
     }
 
-    if (this.stableCount >= profile.minStableFrames) {
+    const requiredFrames =
+      expectedMidi !== undefined && currentMidi === expectedMidi && reading.clarity >= profile.minClarity
+        ? Math.max(2, profile.minStableFrames - 1)
+        : profile.minStableFrames;
+
+    if (this.stableCount >= requiredFrames) {
       this.lastTriggerAt = now;
       this.stableCount = 0;
+      this.polyStableCount = 0;
       this.latchedMidi = currentMidi;
+      this.peakClaritySinceLatch = reading.clarity;
+      this.clarityDippedSinceLatch = false;
       return true;
     }
 

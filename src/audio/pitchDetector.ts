@@ -14,6 +14,16 @@ export interface PitchReading {
   db: number;
   /** High-frequency energy ratio (0..1): low (<0.22) indicates palm-muted damping, high indicates open ring */
   brightnessRatio: number;
+  /** RMS dB of only the newest ~11 ms (last 512 samples) for fast re-pluck detection over sustain */
+  recentDb?: number;
+  /** Instantaneous onset jump in dB: newest ~11 ms minus preceding ~21 ms inside the buffer */
+  onsetDbDelta?: number;
+  /** High-frequency transient spike: newest ~11 ms brightness minus preceding ~21 ms brightness */
+  transientFlux?: number;
+  /** True when targeted spectral analysis confirms the expected note clearly over a ringing previous string */
+  polyphonicTargetMatch?: boolean;
+  /** Spectral energy growth ratio for expected note (newest half vs earlier half of buffer) */
+  targetEnergyRise?: number;
   frequency: number;
   clarity: number;
   midi: number;
@@ -34,15 +44,33 @@ export interface PitchReading {
 
 const MIN_GUITAR_HZ = 58; // safely below Drop C (C2 = 65.4 Hz)
 const MAX_GUITAR_HZ = 1420;
+const HARMONIC_INTERVALS = new Set([12, 19, 24, 28]);
+
+function buildHannWindow(length: number): Float32Array {
+  const win = new Float32Array(length);
+  if (length <= 1) {
+    win.fill(1);
+    return win;
+  }
+  const denom = length - 1;
+  for (let i = 0; i < length; i++) {
+    win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / denom));
+  }
+  return win;
+}
 
 export class GuitarPitchAnalyzer {
   private readonly detector: PitchDetector<Float32Array>;
   private readonly timeBuffer: Float32Array<ArrayBuffer>;
   private readonly chroma = new Float32Array(12);
+  private readonly hannFull: Float32Array;
+  private readonly hannHalf: Float32Array;
 
   constructor(bufferSize = 4096) {
     this.detector = PitchDetector.forFloat32Array(bufferSize);
     this.timeBuffer = new Float32Array(new ArrayBuffer(bufferSize * 4));
+    this.hannFull = buildHannWindow(bufferSize);
+    this.hannHalf = buildHannWindow(Math.floor(bufferSize / 2));
   }
 
   analyze(
@@ -51,9 +79,11 @@ export class GuitarPitchAnalyzer {
     tuning: GuitarTuning = GUITAR_TUNINGS[0],
     noiseFloorDb = -58,
     a4Hz = 440,
+    targetMidi?: number,
+    suppressedMidi?: number | null,
   ): PitchReading {
     analyser.getFloatTimeDomainData(this.timeBuffer);
-    return this.analyzeBuffer(this.timeBuffer, sampleRate, tuning, noiseFloorDb, a4Hz);
+    return this.analyzeBuffer(this.timeBuffer, sampleRate, tuning, noiseFloorDb, a4Hz, targetMidi, suppressedMidi);
   }
 
   analyzeBuffer(
@@ -62,11 +92,14 @@ export class GuitarPitchAnalyzer {
     tuning: GuitarTuning = GUITAR_TUNINGS[0],
     noiseFloorDb = -58,
     a4Hz = 440,
+    targetMidi?: number,
+    suppressedMidi?: number | null,
   ): PitchReading {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const len = samples.length;
     let sumSq = 0;
     let diffSq = 0;
-    for (let i = 0; i < samples.length; i++) {
+    for (let i = 0; i < len; i++) {
       const s = samples[i];
       sumSq += s * s;
       if (i > 0) {
@@ -74,17 +107,60 @@ export class GuitarPitchAnalyzer {
         diffSq += d * d;
       }
     }
-    const rms = Math.sqrt(sumSq / samples.length);
+    const rms = Math.sqrt(sumSq / len);
     const db = rms > 1e-6 ? 20 * Math.log10(rms) : -100;
     const brightnessRatio = sumSq > 1e-8 ? Math.min(1, Math.sqrt(diffSq / sumSq)) : 0;
 
+    // Fast sub-frame onset metrics (newest ~11 ms vs preceding ~21 ms)
+    const tailLen = Math.min(512, Math.floor(len / 4));
+    const prevLen = Math.min(1024, Math.floor(len / 2));
+    const tailStart = len - tailLen;
+    const prevStart = Math.max(0, tailStart - prevLen);
+
+    let tailSumSq = 0;
+    let tailDiffSq = 0;
+    for (let i = tailStart; i < len; i++) {
+      const s = samples[i];
+      tailSumSq += s * s;
+      if (i > tailStart) {
+        const d = s - samples[i - 1];
+        tailDiffSq += d * d;
+      }
+    }
+    const recentRms = tailLen > 0 ? Math.sqrt(tailSumSq / tailLen) : rms;
+    const recentDb = recentRms > 1e-6 ? 20 * Math.log10(recentRms) : -100;
+    const recentBright = tailSumSq > 1e-8 ? Math.min(1, Math.sqrt(tailDiffSq / tailSumSq)) : 0;
+
+    let prevSumSq = 0;
+    let prevDiffSq = 0;
+    const actualPrevLen = tailStart - prevStart;
+    for (let i = prevStart; i < tailStart; i++) {
+      const s = samples[i];
+      prevSumSq += s * s;
+      if (i > prevStart) {
+        const d = s - samples[i - 1];
+        prevDiffSq += d * d;
+      }
+    }
+    const prevRms = actualPrevLen > 0 ? Math.sqrt(prevSumSq / actualPrevLen) : recentRms;
+    const prevWindowDb = prevRms > 1e-6 ? 20 * Math.log10(prevRms) : -100;
+    const prevBright = prevSumSq > 1e-8 ? Math.min(1, Math.sqrt(prevDiffSq / prevSumSq)) : 0;
+
+    const onsetDbDelta = recentDb - prevWindowDb;
+    const transientFlux = recentBright - prevBright;
+
     this.chroma.fill(0);
-    if (db < noiseFloorDb) {
+    if (db < noiseFloorDb && recentDb < noiseFloorDb) {
       return {
         hasSignal: false,
         rms,
         db,
         brightnessRatio,
+        recentDb,
+        onsetDbDelta,
+        transientFlux,
+        polyphonicTargetMatch: false,
+        targetEnergyRise: 0,
         frequency: 0,
         clarity: 0,
         midi: 0,
@@ -102,6 +178,16 @@ export class GuitarPitchAnalyzer {
     const [rawFreq, clarity] = this.detector.findPitch(samples, sampleRate);
     this.computeChroma(samples, sampleRate);
 
+    const { polyphonicTargetMatch, targetEnergyRise } = this.detectPolyphonicTarget(
+      samples,
+      sampleRate,
+      rms,
+      a4Hz,
+      onsetDbDelta,
+      targetMidi,
+      suppressedMidi,
+    );
+
     const validFreq = rawFreq >= MIN_GUITAR_HZ && rawFreq <= MAX_GUITAR_HZ && clarity >= 0.45;
     if (!validFreq) {
       return {
@@ -109,6 +195,11 @@ export class GuitarPitchAnalyzer {
         rms,
         db,
         brightnessRatio,
+        recentDb,
+        onsetDbDelta,
+        transientFlux,
+        polyphonicTargetMatch,
+        targetEnergyRise,
         frequency: 0,
         clarity,
         midi: 0,
@@ -145,6 +236,11 @@ export class GuitarPitchAnalyzer {
       rms,
       db,
       brightnessRatio,
+      recentDb,
+      onsetDbDelta,
+      transientFlux,
+      polyphonicTargetMatch,
+      targetEnergyRise,
       frequency: rawFreq,
       clarity,
       midi,
@@ -164,6 +260,112 @@ export class GuitarPitchAnalyzer {
       chroma: new Float32Array(this.chroma),
       timestampMs: now,
     };
+  }
+
+  /**
+   * Targeted Hann-windowed Goertzel detector that verifies an expected note even while
+   * a previously plucked string continues ringing simultaneously (arpeggios / string crossing).
+   */
+  private detectPolyphonicTarget(
+    samples: Float32Array,
+    sampleRate: number,
+    totalRms: number,
+    a4Hz: number,
+    onsetDbDelta: number,
+    targetMidi?: number,
+    suppressedMidi?: number | null,
+  ): { polyphonicTargetMatch: boolean; targetEnergyRise: number } {
+    if (targetMidi === undefined || targetMidi <= 0 || totalRms < 1e-4) {
+      return { polyphonicTargetMatch: false, targetEnergyRise: 0 };
+    }
+
+    // Only apply polyphonic ring-through matching when moving to a distinct note (>= 2 semitones away)
+    // so same-note repeats rely on true onset detection and adjacent-fret intonation stays strict.
+    if (suppressedMidi !== null && suppressedMidi !== undefined && Math.abs(targetMidi - suppressedMidi) < 2) {
+      return { polyphonicTargetMatch: false, targetEnergyRise: 0 };
+    }
+
+    const len = samples.length;
+    const halfLen = Math.floor(len / 2);
+    const winFull = len === this.hannFull.length ? this.hannFull : buildHannWindow(len);
+    const winHalf = halfLen === this.hannHalf.length ? this.hannHalf : buildHannWindow(halfLen);
+
+    const targetScore = this.measureHarmonicRms(samples, 0, len, winFull, sampleRate, targetMidi, a4Hz);
+    const lowNeighbor = this.measureHarmonicRms(samples, 0, len, winFull, sampleRate, targetMidi - 1, a4Hz);
+    const highNeighbor = this.measureHarmonicRms(samples, 0, len, winFull, sampleRate, targetMidi + 1, a4Hz);
+    const neighborScore = Math.max(lowNeighbor, highNeighbor);
+
+    const selectivity = targetScore / Math.max(1e-6, neighborScore);
+    const relativeEnergy = targetScore / Math.max(1e-6, totalRms);
+
+    const earlierScore = this.measureHarmonicRms(samples, 0, halfLen, winHalf, sampleRate, targetMidi, a4Hz);
+    const newerScore = this.measureHarmonicRms(samples, len - halfLen, halfLen, winHalf, sampleRate, targetMidi, a4Hz);
+    const targetEnergyRise = newerScore / Math.max(1e-5, earlierScore);
+
+    // Check if targetMidi could be a natural harmonic of the still-ringing previous string
+    const isHarmonicOfSuppressed =
+      suppressedMidi !== null &&
+      suppressedMidi !== undefined &&
+      targetMidi > suppressedMidi &&
+      HARMONIC_INTERVALS.has(targetMidi - suppressedMidi);
+
+    const hasFreshRise = isHarmonicOfSuppressed
+      ? targetEnergyRise >= 1.55 || onsetDbDelta >= 2.2
+      : targetEnergyRise >= 1.1 || (relativeEnergy >= 0.4 && selectivity >= 1.22);
+
+    // Also require the newer half itself to carry meaningful target energy (not just a dying echo)
+    const newerRelative = newerScore / Math.max(1e-6, totalRms);
+    const polyphonicTargetMatch =
+      relativeEnergy >= 0.28 &&
+      newerRelative >= 0.24 &&
+      selectivity >= 1.18 &&
+      hasFreshRise;
+
+    return { polyphonicTargetMatch, targetEnergyRise };
+  }
+
+  private measureHarmonicRms(
+    samples: Float32Array,
+    offset: number,
+    length: number,
+    window: Float32Array,
+    sampleRate: number,
+    midi: number,
+    a4Hz: number,
+  ): number {
+    const f1 = midiToFrequency(midi, a4Hz);
+    const maxHz = sampleRate * 0.42;
+    if (f1 < 45 || f1 > maxHz) return 0;
+
+    const r1 = this.goertzelToneRms(samples, offset, length, window, sampleRate, f1);
+    const r2 = f1 * 2 <= maxHz ? this.goertzelToneRms(samples, offset, length, window, sampleRate, f1 * 2) : 0;
+    const r3 = f1 * 3 <= maxHz ? this.goertzelToneRms(samples, offset, length, window, sampleRate, f1 * 3) : 0;
+
+    // Combined RMS across fundamental + 2nd + 3rd harmonics (3rd harmonic helps low-string fret selectivity)
+    return Math.sqrt(r1 * r1 + 0.85 * r2 * r2 + 0.45 * r3 * r3);
+  }
+
+  private goertzelToneRms(
+    samples: Float32Array,
+    offset: number,
+    length: number,
+    window: Float32Array,
+    sampleRate: number,
+    freqHz: number,
+  ): number {
+    const omega = (2 * Math.PI * freqHz) / sampleRate;
+    const coeff = 2 * Math.cos(omega);
+    let s0 = 0;
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 0; i < length; i++) {
+      s0 = samples[offset + i] * window[i] + coeff * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    const power = Math.max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2);
+    // Hann window mean = 0.5 -> amplitude = (4 / N) * sqrt(power), RMS = amplitude / sqrt(2) = (2*sqrt(2) / N) * sqrt(power)
+    return (2.8284271247461903 / length) * Math.sqrt(power);
   }
 
   private computeChroma(samples: Float32Array, sampleRate: number): void {

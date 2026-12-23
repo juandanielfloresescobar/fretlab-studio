@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { midiToFrequency } from '../audio/musicTheory';
-import type { PitchReading } from '../audio/pitchDetector';
+import { GUITAR_TUNINGS, midiToFrequency } from '../audio/musicTheory';
+import { GuitarPitchAnalyzer, type PitchReading } from '../audio/pitchDetector';
 import {
   analyzeFalseErrorAudit,
   CALIBRATION_PRESETS,
@@ -222,5 +222,155 @@ describe('Anti-False-Error Evaluation Engine (Blues + Nu Metal + Pick)', () => {
     expect(summary.avgTimingOffsetMs).toBe(70);
     expect(summary.recommendations.some((r) => r.id === 'latency-drift')).toBe(true);
     expect(summary.recommendations.some((r) => r.id === 'stricter-error-gate')).toBe(true);
+  });
+
+  it('detects re-plucking the exact same note over sustain without muting to silence (↓ ↑)', () => {
+    const sr = 44100;
+    const analyzer = new GuitarPitchAnalyzer(4096);
+    const stab = new LiveNoteStabilizer();
+    const tuning = GUITAR_TUNINGS[0];
+
+    // Synthesize 1.1s of E2: pluck #1 at t=0.05s, continuous decay, re-pluck #2 at t=0.50s (NO silence!)
+    const totalSamples = Math.floor(sr * 1.1);
+    const audio = new Float32Array(totalSamples);
+    const f0 = midiToFrequency(40);
+    const pluck1At = Math.floor(sr * 0.05);
+    const pluck2At = Math.floor(sr * 0.5);
+
+    for (let i = 0; i < totalSamples; i++) {
+      let s = 0;
+      if (i >= pluck1At) {
+        const dt = (i - pluck1At) / sr;
+        const env = 0.28 * Math.exp(-dt * 2.2);
+        s += env * (Math.sin(2 * Math.PI * f0 * dt) + 0.55 * Math.sin(4 * Math.PI * f0 * dt) + 0.25 * Math.sin(6 * Math.PI * f0 * dt));
+      }
+      if (i >= pluck2At) {
+        const dt2 = (i - pluck2At) / sr;
+        const env2 = 0.34 * Math.exp(-dt2 * 2.2);
+        // Re-attack replaces string energy with fresh harmonic richness
+        s =
+          env2 *
+          (Math.sin(2 * Math.PI * f0 * dt2) +
+            0.7 * Math.sin(4 * Math.PI * f0 * dt2) +
+            0.35 * Math.sin(6 * Math.PI * f0 * dt2));
+      }
+      audio[i] = s;
+    }
+
+    const triggers: number[] = [];
+    const hop = Math.round(sr / 60); // 60fps requestAnimationFrame
+    for (let end = 4096; end < totalSamples; end += hop) {
+      const frame = audio.subarray(end - 4096, end);
+      const reading = analyzer.analyzeBuffer(frame, sr, tuning, profile.noiseFloorDb, 440, 40, stab.getSuppressedMidi());
+      reading.timestampMs = Math.round((end / sr) * 1000);
+      if (stab.shouldEvaluate(reading, profile, 140, 40)) {
+        const verdict = evaluateReading(reading, targetE2, profile);
+        expect(verdict.verdict).toBe('correct');
+        triggers.push(reading.timestampMs);
+        stab.acknowledgeStepAdvance(40, reading.timestampMs);
+      }
+    }
+
+    // Must trigger exactly once for pluck #1 (~100-220ms) and once for re-pluck #2 (~540-680ms), zero spam during decay!
+    expect(triggers.length).toBe(2);
+    expect(triggers[0]).toBeGreaterThanOrEqual(80);
+    expect(triggers[0]).toBeLessThan(300);
+    expect(triggers[1]).toBeGreaterThanOrEqual(520);
+    expect(triggers[1]).toBeLessThan(720);
+  });
+
+  it('recognizes crossing strings (6ª E2 -> 5ª A2 -> 4ª D3) while previous strings keep ringing simultaneously', () => {
+    const sr = 44100;
+    const analyzer = new GuitarPitchAnalyzer(4096);
+    const stab = new LiveNoteStabilizer();
+    const tuning = GUITAR_TUNINGS[0];
+
+    const steps = [
+      { midi: 40, label: 'Mi2 · C6 T0', onsetSec: 0.04 },
+      { midi: 45, label: 'La2 · C5 T0', onsetSec: 0.42 },
+      { midi: 50, label: 'Re3 · C4 T0', onsetSec: 0.80 },
+    ];
+
+    const totalSamples = Math.floor(sr * 1.25);
+    const audio = new Float32Array(totalSamples);
+    for (let i = 0; i < totalSamples; i++) {
+      let s = 0;
+      for (const st of steps) {
+        const start = Math.floor(sr * st.onsetSec);
+        if (i >= start) {
+          const dt = (i - start) / sr;
+          const f = midiToFrequency(st.midi);
+          // Strings keep ringing smoothly (slow decay, NEVER muted!)
+          const env = 0.25 * Math.exp(-dt * 1.1);
+          s += env * (Math.sin(2 * Math.PI * f * dt) + 0.55 * Math.sin(4 * Math.PI * f * dt) + 0.28 * Math.sin(6 * Math.PI * f * dt));
+        }
+      }
+      audio[i] = s;
+    }
+
+    let stepIdx = 0;
+    const verdicts: string[] = [];
+    const hop = Math.round(sr / 60);
+
+    for (let end = 4096; end < totalSamples && stepIdx < steps.length; end += hop) {
+      const cur = steps[stepIdx];
+      const frame = audio.subarray(end - 4096, end);
+      const reading = analyzer.analyzeBuffer(
+        frame,
+        sr,
+        tuning,
+        profile.noiseFloorDb,
+        440,
+        cur.midi,
+        stab.getSuppressedMidi(),
+      );
+      reading.timestampMs = Math.round((end / sr) * 1000);
+
+      if (stab.shouldEvaluate(reading, profile, 140, cur.midi)) {
+        const res = evaluateReading(
+          reading,
+          { kind: 'note', stepIndex: stepIdx, label: cur.label, midi: cur.midi },
+          profile,
+        );
+        verdicts.push(`${cur.midi}:${res.verdict}`);
+        if (res.verdict === 'correct' || res.verdict === 'close') {
+          stab.acknowledgeStepAdvance(cur.midi, reading.timestampMs);
+          stepIdx++;
+        }
+      }
+    }
+
+    expect(stepIdx).toBe(3);
+    expect(verdicts).toEqual(['40:correct', '45:correct', '50:correct']);
+  });
+
+  it('rejects a wrong adjacent fret (Bb2 instead of A2) and ignores decaying harmonics of a ringing bass string', () => {
+    const sr = 44100;
+    const analyzer = new GuitarPitchAnalyzer(4096);
+    const tuning = GUITAR_TUNINGS[0];
+    const buf = new Float32Array(4096);
+
+    // Case A: E2 ringing + WRONG fret Bb2 (MIDI 46) played when expecting A2 (MIDI 45)
+    const fE2 = midiToFrequency(40);
+    const fBb2 = midiToFrequency(46);
+    for (let i = 0; i < buf.length; i++) {
+      const t = i / sr;
+      const bbEnv = i > 1800 ? 0.28 : 0;
+      buf[i] =
+        0.22 * (Math.sin(2 * Math.PI * fE2 * t) + 0.5 * Math.sin(4 * Math.PI * fE2 * t)) +
+        bbEnv * (Math.sin(2 * Math.PI * fBb2 * t) + 0.55 * Math.sin(4 * Math.PI * fBb2 * t) + 0.3 * Math.sin(6 * Math.PI * fBb2 * t));
+    }
+    const wrongFretReading = analyzer.analyzeBuffer(buf, sr, tuning, profile.noiseFloorDb, 440, 45, 40);
+    expect(wrongFretReading.polyphonicTargetMatch).toBe(false);
+
+    // Case B: E2 decaying alone with strong 3rd harmonic (B3 = MIDI 59) — must NOT falsely trigger B3!
+    const fB3 = midiToFrequency(59);
+    for (let i = 0; i < buf.length; i++) {
+      const t = i / sr;
+      const decay = 0.25 * Math.exp(-t * 2.5);
+      buf[i] = decay * (Math.sin(2 * Math.PI * fE2 * t) + 0.45 * Math.sin(4 * Math.PI * fE2 * t) + 0.25 * Math.sin(2 * Math.PI * fB3 * t));
+    }
+    const harmonicBleedReading = analyzer.analyzeBuffer(buf, sr, tuning, profile.noiseFloorDb, 440, 59, 40);
+    expect(harmonicBleedReading.polyphonicTargetMatch).toBe(false);
   });
 });

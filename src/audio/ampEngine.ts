@@ -717,9 +717,23 @@ export class GuitarAmpEngine {
     });
   }
 
-  readPitch(tuning: GuitarTuning = GUITAR_TUNINGS[0], noiseFloorDb = -58, a4Hz = 440): PitchReading | null {
+  readPitch(
+    tuning: GuitarTuning = GUITAR_TUNINGS[0],
+    noiseFloorDb = -58,
+    a4Hz = 440,
+    targetMidi?: number,
+    suppressedMidi?: number | null,
+  ): PitchReading | null {
     if (!this.preFxAnalyser || !this.ctx) return null;
-    return this.pitchAnalyzer.analyze(this.preFxAnalyser, this.ctx.sampleRate, tuning, noiseFloorDb, a4Hz);
+    return this.pitchAnalyzer.analyze(
+      this.preFxAnalyser,
+      this.ctx.sampleRate,
+      tuning,
+      noiseFloorDb,
+      a4Hz,
+      targetMidi,
+      suppressedMidi,
+    );
   }
 
   readTelemetry(): StudioTelemetry {

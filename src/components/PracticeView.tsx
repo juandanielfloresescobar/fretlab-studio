@@ -551,7 +551,17 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
     const loop = () => {
       const cal = calibrationRef.current;
-      const reading = ampEngine.readPitch(tuning, cal.noiseFloorDb);
+      const ex = exerciseRef.current;
+      const curIdx = stepIdxRef.current;
+      const step = ex.steps[curIdx];
+      const expectedMidi = step && step.kind !== 'chord' ? step.midi : undefined;
+      const reading = ampEngine.readPitch(
+        tuning,
+        cal.noiseFloorDb,
+        440,
+        expectedMidi,
+        stabilizerRef.current.getSuppressedMidi(),
+      );
 
       if (reading) {
         if (reading.hasSignal && reading.nearestMidi > 0 && reading.clarity >= 0.62) {
@@ -560,70 +570,73 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           setLiveMidi((cur) => (cur === 0 ? 0 : 0));
         }
 
-        const shouldEval = stabilizerRef.current.shouldEvaluate(reading, cal, modeRef.current === 'wait' ? 230 : 190);
-        if (shouldEval) {
-          const ex = exerciseRef.current;
-          const curIdx = stepIdxRef.current;
-          const step = ex.steps[curIdx];
-          if (step) {
-            if (step.dynamicTarget === 'soft' || step.kind !== 'pick-accent') {
-              baselineDbRef.current = baselineDbRef.current * 0.7 + reading.db * 0.3;
-            }
+        const beatMs = (60 / Math.max(45, bpmRef.current)) * 1000;
+        const minIntervalMs =
+          modeRef.current === 'wait'
+            ? Math.max(115, Math.min(165, Math.round(beatMs * 0.22)))
+            : Math.max(105, Math.min(155, Math.round(beatMs * 0.2)));
 
-            const target: ExpectedTarget = {
-              kind: step.kind,
-              stepIndex: curIdx,
-              label: step.label,
-              midi: step.midi,
-              chordPitchClasses: step.chordId ? BEGINNER_CHORDS[step.chordId]?.pitchClasses : undefined,
-              expectedTimeMs: modeRef.current === 'play-along' ? stepExpectedTimeRef.current : undefined,
-              dynamicTarget: step.dynamicTarget,
-              baselineDb: baselineDbRef.current,
-              palmMuteExpected: step.palmMute,
-            };
+        const shouldEval = stabilizerRef.current.shouldEvaluate(reading, cal, minIntervalMs, expectedMidi);
+        if (shouldEval && step) {
+          if (step.dynamicTarget === 'soft' || step.kind !== 'pick-accent') {
+            baselineDbRef.current = baselineDbRef.current * 0.7 + reading.db * 0.3;
+          }
 
-            const res = evaluateReading(reading, target, cal);
-            const event: AuditEvent = {
-              ...res,
-              id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              flaggedFalseError: false,
-            };
+          const target: ExpectedTarget = {
+            kind: step.kind,
+            stepIndex: curIdx,
+            label: step.label,
+            midi: step.midi,
+            chordPitchClasses: step.chordId ? BEGINNER_CHORDS[step.chordId]?.pitchClasses : undefined,
+            expectedTimeMs: modeRef.current === 'play-along' ? stepExpectedTimeRef.current : undefined,
+            dynamicTarget: step.dynamicTarget,
+            baselineDb: baselineDbRef.current,
+            palmMuteExpected: step.palmMute,
+          };
 
-            setLastEvent(event);
-            onRecordAuditEvent(event);
-            setStepVerdicts((prev) => ({ ...prev, [curIdx]: event.verdict }));
+          const res = evaluateReading(reading, target, cal);
+          const event: AuditEvent = {
+            ...res,
+            id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            flaggedFalseError: false,
+          };
 
-            if (event.verdict === 'wrong') {
-              wrongInPassRef.current++;
-            } else if (
-              (event.verdict === 'correct' || event.verdict === 'close') &&
-              step.stringNumber !== undefined &&
-              step.fret !== undefined
-            ) {
-              setHitEffect({ stringNumber: step.stringNumber, fret: step.fret, key: Date.now() });
-            }
+          setLastEvent(event);
+          onRecordAuditEvent(event);
+          setStepVerdicts((prev) => ({ ...prev, [curIdx]: event.verdict }));
 
-            if (modeRef.current === 'wait' && (event.verdict === 'correct' || event.verdict === 'close')) {
-              stabilizerRef.current.acknowledgeStepAdvance(reading.nearestMidi || step.midi, reading.timestampMs);
-              const nextIdx = curIdx + 1;
-              if (nextIdx >= ex.steps.length) {
-                if (wrongInPassRef.current === 0) {
-                  setCleanLoops((c) => c + 1);
-                  onRecordCleanPass(ex.id, bpmRef.current, ex.steps.length);
-                  if (speedTrainerRef.current) {
-                    const bumped = Math.min(165, bpmRef.current + 5);
-                    setBpm(bumped);
-                    triggerCelebration(bumped);
-                  } else {
-                    triggerCelebration();
-                  }
+          if (event.verdict === 'wrong') {
+            wrongInPassRef.current++;
+          } else if (
+            (event.verdict === 'correct' || event.verdict === 'close') &&
+            step.stringNumber !== undefined &&
+            step.fret !== undefined
+          ) {
+            setHitEffect({ stringNumber: step.stringNumber, fret: step.fret, key: Date.now() });
+          }
+
+          if (modeRef.current === 'wait' && (event.verdict === 'correct' || event.verdict === 'close')) {
+            stabilizerRef.current.acknowledgeStepAdvance(step.midi, reading.timestampMs);
+            const nextIdx = curIdx + 1;
+            if (nextIdx >= ex.steps.length) {
+              if (wrongInPassRef.current === 0) {
+                setCleanLoops((c) => c + 1);
+                onRecordCleanPass(ex.id, bpmRef.current, ex.steps.length);
+                if (speedTrainerRef.current) {
+                  const bumped = Math.min(165, bpmRef.current + 5);
+                  setBpm(bumped);
+                  triggerCelebration(bumped);
+                } else {
+                  triggerCelebration();
                 }
-                wrongInPassRef.current = 0;
-                setStepIdx(0);
-                setStepVerdicts({});
-              } else {
-                setStepIdx(nextIdx);
               }
+              wrongInPassRef.current = 0;
+              stepIdxRef.current = 0;
+              setStepIdx(0);
+              setStepVerdicts({});
+            } else {
+              stepIdxRef.current = nextIdx;
+              setStepIdx(nextIdx);
             }
           }
         }
