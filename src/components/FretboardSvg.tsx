@@ -36,6 +36,13 @@ interface FretboardSvgProps {
   targetString?: number;
   targetFret?: number;
   targetFinger?: number;
+  /** Right-hand pick / thumb stroke direction shown directly on the active note circle */
+  targetPickDir?: 'down' | 'up';
+  /** Optional right-hand technique modifier displayed alongside the active note circle */
+  targetPalmMute?: boolean;
+  targetDynamic?: 'soft' | 'accent';
+  /** Subtly animates the on-circle stroke arrow while practicing or previewing */
+  isStrokeAnimated?: boolean;
   /** Optional exercise fret range for smart auto-mode (Guitarra Cerca vs Completa) */
   focusMinFret?: number;
   focusMaxFret?: number;
@@ -119,6 +126,10 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
   targetString,
   targetFret,
   targetFinger,
+  targetPickDir,
+  targetPalmMute = false,
+  targetDynamic,
+  isStrokeAnimated = false,
   focusMinFret,
   focusMaxFret,
   includesOpenString = true,
@@ -295,6 +306,8 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                 Cuerda {targetString}ª · {describeFretLandmark(targetFret)} · {activeFingerInfo.full} ·{' '}
                 {activeTargetNoteInfo.nameEs} ({activeTargetNoteInfo.name}
                 {activeTargetNoteInfo.octave})
+                {targetPickDir ? ` · ${targetPickDir === 'down' ? '↓ Abajo' : '↑ Arriba'}` : ''}
+                {targetPalmMute ? ' · PM' : ''}
               </span>
             ) : (
               <span className="mono" style={{ fontSize: 10.5 }}>
@@ -820,10 +833,44 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
             const cx = fretFingerX(targetFret);
             const isOpen = targetFret === 0;
             const fingerNum = targetFinger && targetFinger > 0 ? targetFinger : 0;
-            const r = isOpen ? (compact ? 13.5 : 16.5) : markerRadiusForFret(targetFret);
+            const hasPickDir = targetPickDir === 'down' || targetPickDir === 'up';
+            const isDown = targetPickDir === 'down';
+            const baseR = isOpen ? (compact ? 14 : 17.5) : markerRadiusForFret(targetFret);
+            const r = hasPickDir && !isFull && !isOpen ? Math.max(baseR, compact ? 14 : 17.5) : baseR;
+            const showInnerSplit = hasPickDir && !isOpen && fingerNum > 0 && r >= 13.5;
+
+            const dirSign = isDown ? 1 : -1;
+            const ptrBaseY = cy + dirSign * (r + 1.5);
+            const ptrTipY = cy + dirSign * (r + (r >= 14 ? 10.5 : 8.5));
+            const ptrHalfW = r >= 14 ? 6.8 : 5.4;
+
+            const arrowX = showInnerSplit ? cx + r * 0.34 : cx;
+            const arrowHalfH = isOpen ? r * 0.44 : showInnerSplit ? r * 0.36 : r * 0.42;
+            const arrowWingW = isOpen ? r * 0.31 : showInnerSplit ? r * 0.24 : r * 0.29;
+            const arrowTipY = cy + dirSign * arrowHalfH;
+            const arrowTailY = cy - dirSign * arrowHalfH;
+            const arrowWingY = arrowTipY - dirSign * (arrowHalfH * 0.72);
+            const arrowColor = isOpen ? 'var(--fg-primary)' : '#0a0a0a';
+            const arrowStrokeW = isOpen ? 2.8 : showInnerSplit ? 2.3 : 2.6;
+            const arrowAnimClass =
+              hasPickDir && isStrokeAnimated
+                ? isDown
+                  ? 'fret-pick-arrow-down'
+                  : 'fret-pick-arrow-up'
+                : undefined;
+
+            const modifierTag = targetPalmMute
+              ? 'PM'
+              : targetDynamic === 'accent'
+                ? '>'
+                : targetDynamic === 'soft'
+                  ? 'p'
+                  : null;
+            const modY = cy - dirSign * (r + 8);
+            const modW = modifierTag === 'PM' ? 22 : 16;
 
             return (
-              <g pointerEvents="none">
+              <g pointerEvents="none" data-pick-dir={targetPickDir ?? 'none'}>
                 <circle
                   className="fret-target-ring"
                   cx={cx}
@@ -832,7 +879,49 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                   fill="none"
                   stroke={isOpen ? 'var(--fg-primary)' : '#ffffff'}
                   strokeWidth="2"
+                  strokeDasharray={targetPalmMute ? '4 3' : undefined}
                 />
+
+                {/* Fused Directional Rim Pointer (bottom for ↓ down, top for ↑ up) */}
+                {hasPickDir && (
+                  <g key={`ptr-${targetPickDir}`} className={arrowAnimClass}>
+                    <polygon
+                      points={`${cx - ptrHalfW},${ptrBaseY} ${cx + ptrHalfW},${ptrBaseY} ${cx},${ptrTipY}`}
+                      fill={isOpen ? 'var(--fg-primary)' : '#ffffff'}
+                      stroke={isOpen ? 'var(--bg-surface)' : '#0a0a0a'}
+                      strokeWidth={isOpen ? '1.6' : '2'}
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                )}
+
+                {/* Optional Palm Mute / Dynamic Modifier Pill on Opposite Rim */}
+                {hasPickDir && modifierTag && (
+                  <g>
+                    <rect
+                      x={cx - modW / 2}
+                      y={modY - 6}
+                      width={modW}
+                      height={12}
+                      rx={6}
+                      fill={isOpen ? 'var(--fg-primary)' : '#0a0a0a'}
+                      stroke={isOpen ? 'var(--bg-surface)' : '#ffffff'}
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x={cx}
+                      y={modY + 3.2}
+                      textAnchor="middle"
+                      fill={isOpen ? 'var(--bg-surface)' : '#ffffff'}
+                      fontSize="8.5"
+                      fontWeight="800"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {modifierTag}
+                    </text>
+                  </g>
+                )}
+
                 {isOpen ? (
                   <>
                     <circle
@@ -843,17 +932,30 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                       stroke="var(--fg-primary)"
                       strokeWidth="3"
                     />
-                    <text
-                      x={cx}
-                      y={cy + 4.5}
-                      textAnchor="middle"
-                      fill="var(--fg-primary)"
-                      fontSize="14"
-                      fontWeight="800"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      ○
-                    </text>
+                    {hasPickDir ? (
+                      <g key={`arr-${targetPickDir}`} className={arrowAnimClass}>
+                        <path
+                          d={`M ${arrowX} ${arrowTailY} L ${arrowX} ${arrowTipY} M ${arrowX - arrowWingW} ${arrowWingY} L ${arrowX} ${arrowTipY} L ${arrowX + arrowWingW} ${arrowWingY}`}
+                          fill="none"
+                          stroke={arrowColor}
+                          strokeWidth={arrowStrokeW}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    ) : (
+                      <text
+                        x={cx}
+                        y={cy + 4.5}
+                        textAnchor="middle"
+                        fill="var(--fg-primary)"
+                        fontSize="14"
+                        fontWeight="800"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        ○
+                      </text>
+                    )}
                   </>
                 ) : (
                   <>
@@ -865,17 +967,54 @@ export const FretboardSvg: React.FC<FretboardSvgProps> = ({
                       stroke="#0a0a0a"
                       strokeWidth="2.4"
                     />
-                    <text
-                      x={cx}
-                      y={cy + r * 0.34}
-                      textAnchor="middle"
-                      fill="#0a0a0a"
-                      fontSize={Math.max(10.5, Math.min(16, r * 0.92))}
-                      fontWeight="800"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {fingerNum > 0 ? fingerNum : '●'}
-                    </text>
+                    {showInnerSplit ? (
+                      <>
+                        <text
+                          x={cx - r * 0.33}
+                          y={cy + r * 0.28}
+                          textAnchor="middle"
+                          fill="#0a0a0a"
+                          fontSize={Math.max(10.5, Math.min(14.5, r * 0.78))}
+                          fontWeight="800"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {fingerNum}
+                        </text>
+                        <g key={`arr-${targetPickDir}`} className={arrowAnimClass}>
+                          <path
+                            d={`M ${arrowX} ${arrowTailY} L ${arrowX} ${arrowTipY} M ${arrowX - arrowWingW} ${arrowWingY} L ${arrowX} ${arrowTipY} L ${arrowX + arrowWingW} ${arrowWingY}`}
+                            fill="none"
+                            stroke={arrowColor}
+                            strokeWidth={arrowStrokeW}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                      </>
+                    ) : hasPickDir && fingerNum === 0 ? (
+                      <g key={`arr-${targetPickDir}`} className={arrowAnimClass}>
+                        <path
+                          d={`M ${arrowX} ${arrowTailY} L ${arrowX} ${arrowTipY} M ${arrowX - arrowWingW} ${arrowWingY} L ${arrowX} ${arrowTipY} L ${arrowX + arrowWingW} ${arrowWingY}`}
+                          fill="none"
+                          stroke={arrowColor}
+                          strokeWidth={arrowStrokeW}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    ) : (
+                      <text
+                        x={cx}
+                        y={cy + r * 0.34}
+                        textAnchor="middle"
+                        fill="#0a0a0a"
+                        fontSize={Math.max(10.5, Math.min(16, r * 0.92))}
+                        fontWeight="800"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {fingerNum > 0 ? fingerNum : '●'}
+                      </text>
+                    )}
                   </>
                 )}
               </g>

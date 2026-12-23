@@ -1229,6 +1229,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   targetString={currentStep?.stringNumber}
                   targetFret={currentStep?.fret}
                   targetFinger={currentStep?.finger}
+                  targetPickDir={currentStep?.pickDir}
+                  targetPalmMute={currentStep?.kind === 'palm-mute' && Boolean(currentStep?.palmMute)}
+                  targetDynamic={currentStep?.kind === 'pick-accent' ? currentStep?.dynamicTarget : undefined}
+                  isStrokeAnimated={isRunning || isPreviewing}
                   focusMinFret={minFret}
                   focusMaxFret={maxFret}
                   includesOpenString={includesOpen}

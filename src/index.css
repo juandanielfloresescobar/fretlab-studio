@@ -999,6 +999,34 @@ button {
   animation: stringVibrate 320ms ease-out;
 }
 
+@keyframes fretArrowDown {
+  0%,
+  100% {
+    transform: translateY(-1.2px);
+  }
+  50% {
+    transform: translateY(2.2px);
+  }
+}
+
+@keyframes fretArrowUp {
+  0%,
+  100% {
+    transform: translateY(1.2px);
+  }
+  50% {
+    transform: translateY(-2.2px);
+  }
+}
+
+.fret-pick-arrow-down {
+  animation: fretArrowDown 900ms var(--ease-spring) infinite;
+}
+
+.fret-pick-arrow-up {
+  animation: fretArrowUp 900ms var(--ease-spring) infinite;
+}
+
 /* ===== Practice Stage Hero & Animated Pick Visualizer ===== */
 .practice-hero-strip {
   display: grid;
