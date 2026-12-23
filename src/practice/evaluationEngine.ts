@@ -179,14 +179,11 @@ export function evaluateReading(
   let octaveShieldTriggered = false;
   let polyphonicRecovered = false;
 
-  if (monophonicUsable && profile.octaveHarmonicShield && Math.abs(effectiveCents) > 600) {
+  if (monophonicUsable && profile.octaveHarmonicShield && target.midi <= 46 && Math.abs(effectiveCents) > 600) {
+    // Only protect genuine 2nd-harmonic upward lock on low bass strings (Drop C / Drop D / 6th E / 5th A)
     const upOctaveCents = centsBetween(reading.frequency, midiToFrequency(target.midi + 12));
-    const downOctaveCents = centsBetween(reading.frequency, midiToFrequency(target.midi - 12));
     if (Math.abs(upOctaveCents) <= profile.closeToleranceCents) {
       effectiveCents = upOctaveCents;
-      octaveShieldTriggered = true;
-    } else if (Math.abs(downOctaveCents) <= profile.closeToleranceCents) {
-      effectiveCents = downOctaveCents;
       octaveShieldTriggered = true;
     }
   }
@@ -518,7 +515,11 @@ export class LiveNoteStabilizer {
   }
 
   getSuppressedMidi(): number | null {
-    return this.suppressedTailMidi ?? this.latchedMidi;
+    return (
+      this.suppressedTailMidi ??
+      this.latchedMidi ??
+      (this.recentTails.length > 0 ? this.recentTails[this.recentTails.length - 1].midi : null)
+    );
   }
 
   acknowledgeStepAdvance(previousMidi: number, nowMs: number): void {

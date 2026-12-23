@@ -126,6 +126,19 @@ export class RhythmEngine {
     }
   }
 
+  ensureRunning(): void {
+    if (!this.ctx || !this.output) return;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume();
+    }
+    if (this.running) {
+      this.output.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.015);
+      if (this.nextStepTime < this.ctx.currentTime - 0.15) {
+        this.nextStepTime = this.ctx.currentTime + 0.04;
+      }
+    }
+  }
+
   private getGridSpec(): { stepsPerBar: number; stepsPerBeat: number; beatsPerBar: number; stepDurSec: number } {
     if (this.pattern === 'blues-shuffle') {
       return { stepsPerBar: 12, stepsPerBeat: 3, beatsPerBar: 4, stepDurSec: 60 / this.bpm / 3 };
@@ -142,6 +155,14 @@ export class RhythmEngine {
 
   private scheduler(): void {
     if (!this.ctx || !this.running) return;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume();
+      return;
+    }
+    if (this.nextStepTime < this.ctx.currentTime - 0.18) {
+      // Recover cleanly after any OS audio-device negotiation pause without firing stale bursts
+      this.nextStepTime = this.ctx.currentTime + 0.03;
+    }
     while (this.nextStepTime < this.ctx.currentTime + 0.12) {
       this.scheduleStep(this.currentStep, this.currentBar, this.nextStepTime);
       this.advanceStep();

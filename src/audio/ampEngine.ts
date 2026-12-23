@@ -128,6 +128,8 @@ export class GuitarAmpEngine {
   private postSplitter: ChannelSplitterNode | null = null;
   private postLeftAnalyser: AnalyserNode | null = null;
   private postRightAnalyser: AnalyserNode | null = null;
+  private backingBus: GainNode | null = null;
+  private backingLimiter: DynamicsCompressorNode | null = null;
 
   // Recorder & Looper PCM tap
   private recorderNode: AudioWorkletNode | null = null;
@@ -422,6 +424,19 @@ export class GuitarAmpEngine {
     this.postSplitter.connect(this.postRightAnalyser, 1);
     this.safetyLimiter.connect(ctx.destination);
 
+    // Dedicated Backing Bus + Independent Limiter for Drums, Jam Tracks & Reference Previews
+    // (Isolated from guitar safetyLimiter so loud guitar chords can NEVER duck or mute the drums!)
+    this.backingBus = ctx.createGain();
+    this.backingBus.gain.value = 1.0;
+    this.backingLimiter = ctx.createDynamicsCompressor();
+    this.backingLimiter.threshold.value = -1.5;
+    this.backingLimiter.knee.value = 4;
+    this.backingLimiter.ratio.value = 10;
+    this.backingLimiter.attack.value = 0.002;
+    this.backingLimiter.release.value = 0.08;
+    this.backingBus.connect(this.backingLimiter);
+    this.backingLimiter.connect(ctx.destination);
+
     // Dedicated Stereo Speaker Cabinet + Room Bus for Previews, Chords & Tuner References
     // (Sounds like a real mic'd studio amp speaker while never feeding preFxAnalyser!)
     this.refBus = ctx.createGain();
@@ -433,13 +448,13 @@ export class GuitarAmpEngine {
     this.refRoomWet.gain.value = 0.16;
 
     this.refBus.connect(this.refCabConvolver);
-    this.refCabConvolver.connect(this.safetyLimiter);
+    this.refCabConvolver.connect(this.backingBus);
     this.refCabConvolver.connect(this.refRoomConvolver);
     this.refRoomConvolver.connect(this.refRoomWet);
-    this.refRoomWet.connect(this.safetyLimiter);
+    this.refRoomWet.connect(this.backingBus);
 
-    // Attach metronome / drum machine cleanly to safetyLimiter (stays audible even when live guitar monitor is muted)
-    this.rhythm.attach(ctx, this.safetyLimiter);
+    // Attach metronome / drum machine cleanly to isolated backingBus (never affected by guitar limiter or monitor mute)
+    this.rhythm.attach(ctx, this.backingBus);
 
     // Attach PCM worklet tap on guitar master output (before rhythm/jam mix) for clean guitar looping + WAV recording
     try {
@@ -594,6 +609,18 @@ export class GuitarAmpEngine {
     this.ch1Gain.connect(this.inputBus!);
 
     this.setChannelMode(channelMode);
+
+    // macOS CoreAudio duplex switch during getUserMedia can briefly suspend the AudioContext;
+    // resume cleanly and realign the drum clock so running drums/metronome never shut off!
+    if (ctx.state !== 'running') {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore
+      }
+    }
+    this.rhythm.ensureRunning();
+
     const devices = await this.listInputDevices();
     return {
       devices,
@@ -1027,8 +1054,9 @@ export class GuitarAmpEngine {
   }
 
   getOutputBus(): { ctx: AudioContext; destination: AudioNode } | null {
-    if (!this.ctx || !this.safetyLimiter) return null;
-    return { ctx: this.ctx, destination: this.safetyLimiter };
+    const dest = this.backingBus ?? this.safetyLimiter;
+    if (!this.ctx || !dest) return null;
+    return { ctx: this.ctx, destination: dest };
   }
 
   dispose(): void {

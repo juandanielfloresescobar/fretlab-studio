@@ -373,4 +373,39 @@ describe('Anti-False-Error Evaluation Engine (Blues + Nu Metal + Pick)', () => {
     const harmonicBleedReading = analyzer.analyzeBuffer(buf, sr, tuning, profile.noiseFloorDb, 440, 59, 40);
     expect(harmonicBleedReading.polyphonicTargetMatch).toBe(false);
   });
+
+  it('never accepts a wrong lower-octave string (E2 when E3 is expected) or a clear wrong note as correct', () => {
+    const targetE3: ExpectedTarget = {
+      kind: 'note',
+      stepIndex: 0,
+      label: 'Mi3 · C4 T2',
+      midi: 52,
+    };
+    const playedE2 = makeReading({
+      frequency: midiToFrequency(40),
+      midi: 40,
+      nearestMidi: 40,
+      noteName: 'E',
+      noteNameEs: 'Mi',
+      octave: 2,
+      clarity: 0.94,
+    });
+    const res = evaluateReading(playedE2, targetE3, profile);
+    expect(res.verdict).toBe('wrong');
+
+    // Clear wrong note G2 (43) when expecting A2 (45) with NO suppressed previous string must NOT polyphonic-match
+    const sr = 44100;
+    const analyzer = new GuitarPitchAnalyzer(4096);
+    const buf = new Float32Array(4096);
+    const fG2 = midiToFrequency(43);
+    for (let i = 0; i < buf.length; i++) {
+      const t = i / sr;
+      buf[i] = 0.28 * (Math.sin(2 * Math.PI * fG2 * t) + 0.5 * Math.sin(4 * Math.PI * fG2 * t));
+    }
+    const wrongReading = analyzer.analyzeBuffer(buf, sr, GUITAR_TUNINGS[0], profile.noiseFloorDb, 440, 45, null);
+    expect(wrongReading.polyphonicTargetMatch).toBe(false);
+    expect(wrongReading.nearestMidi).toBe(43);
+    const evalWrong = evaluateReading(wrongReading, { kind: 'note', stepIndex: 0, label: 'La2', midi: 45 }, profile);
+    expect(evalWrong.verdict).toBe('wrong');
+  });
 });

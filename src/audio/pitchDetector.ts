@@ -178,6 +178,9 @@ export class GuitarPitchAnalyzer {
     const [rawFreq, clarity] = this.detector.findPitch(samples, sampleRate);
     this.computeChroma(samples, sampleRate);
 
+    const validFreq = rawFreq >= MIN_GUITAR_HZ && rawFreq <= MAX_GUITAR_HZ && clarity >= 0.45;
+    const monoNearestMidi = validFreq ? Math.round(frequencyToMidi(rawFreq, a4Hz)) : 0;
+
     const { polyphonicTargetMatch, targetEnergyRise } = this.detectPolyphonicTarget(
       samples,
       sampleRate,
@@ -186,9 +189,10 @@ export class GuitarPitchAnalyzer {
       onsetDbDelta,
       targetMidi,
       suppressedMidi,
+      monoNearestMidi,
+      clarity,
     );
 
-    const validFreq = rawFreq >= MIN_GUITAR_HZ && rawFreq <= MAX_GUITAR_HZ && clarity >= 0.45;
     if (!validFreq) {
       return {
         hasSignal: true,
@@ -263,8 +267,9 @@ export class GuitarPitchAnalyzer {
   }
 
   /**
-   * Targeted Hann-windowed Goertzel detector that verifies an expected note even while
-   * a previously plucked string continues ringing simultaneously (arpeggios / string crossing).
+   * Targeted Hann-windowed Goertzel detector that verifies an expected note ONLY while
+   * a previously plucked string (suppressedMidi) continues ringing simultaneously.
+   * Never overrides a clear monophonic wrong note.
    */
   private detectPolyphonicTarget(
     samples: Float32Array,
@@ -274,14 +279,29 @@ export class GuitarPitchAnalyzer {
     onsetDbDelta: number,
     targetMidi?: number,
     suppressedMidi?: number | null,
+    monoNearestMidi = 0,
+    monoClarity = 0,
   ): { polyphonicTargetMatch: boolean; targetEnergyRise: number } {
-    if (targetMidi === undefined || targetMidi <= 0 || totalRms < 1e-4) {
+    // Only apply polyphonic ring-through when there IS a previously ringing string >= 2 semitones away
+    if (
+      targetMidi === undefined ||
+      targetMidi <= 0 ||
+      suppressedMidi === null ||
+      suppressedMidi === undefined ||
+      totalRms < 1e-4 ||
+      Math.abs(targetMidi - suppressedMidi) < 2
+    ) {
       return { polyphonicTargetMatch: false, targetEnergyRise: 0 };
     }
 
-    // Only apply polyphonic ring-through matching when moving to a distinct note (>= 2 semitones away)
-    // so same-note repeats rely on true onset detection and adjacent-fret intonation stays strict.
-    if (suppressedMidi !== null && suppressedMidi !== undefined && Math.abs(targetMidi - suppressedMidi) < 2) {
+    // Never override a clear monophonic wrong note (different from target AND different from ringing previous string)
+    const isClearDistinctWrongNote =
+      monoNearestMidi > 0 &&
+      monoClarity >= 0.72 &&
+      monoNearestMidi !== targetMidi &&
+      Math.abs(monoNearestMidi - suppressedMidi) > 1 &&
+      Math.abs(monoNearestMidi - (suppressedMidi + 12)) > 1;
+    if (isClearDistinctWrongNote) {
       return { polyphonicTargetMatch: false, targetEnergyRise: 0 };
     }
 
@@ -289,6 +309,13 @@ export class GuitarPitchAnalyzer {
     const halfLen = Math.floor(len / 2);
     const winFull = len === this.hannFull.length ? this.hannFull : buildHannWindow(len);
     const winHalf = halfLen === this.hannHalf.length ? this.hannHalf : buildHannWindow(halfLen);
+
+    const targetFundRms = this.goertzelToneRms(samples, 0, len, winFull, sampleRate, midiToFrequency(targetMidi, a4Hz));
+    const targetFundRatio = targetFundRms / Math.max(1e-6, totalRms);
+    if (targetFundRatio < 0.16) {
+      // Require genuine fundamental presence so 2nd/3rd harmonics of wrong notes never falsely pass
+      return { polyphonicTargetMatch: false, targetEnergyRise: 0 };
+    }
 
     const targetScore = this.measureHarmonicRms(samples, 0, len, winFull, sampleRate, targetMidi, a4Hz);
     const lowNeighbor = this.measureHarmonicRms(samples, 0, len, winFull, sampleRate, targetMidi - 1, a4Hz);
@@ -304,21 +331,17 @@ export class GuitarPitchAnalyzer {
 
     // Check if targetMidi could be a natural harmonic of the still-ringing previous string
     const isHarmonicOfSuppressed =
-      suppressedMidi !== null &&
-      suppressedMidi !== undefined &&
-      targetMidi > suppressedMidi &&
-      HARMONIC_INTERVALS.has(targetMidi - suppressedMidi);
+      targetMidi > suppressedMidi && HARMONIC_INTERVALS.has(targetMidi - suppressedMidi);
 
     const hasFreshRise = isHarmonicOfSuppressed
-      ? targetEnergyRise >= 1.55 || onsetDbDelta >= 2.2
-      : targetEnergyRise >= 1.1 || (relativeEnergy >= 0.4 && selectivity >= 1.22);
+      ? targetEnergyRise >= 1.6 || onsetDbDelta >= 2.4
+      : targetEnergyRise >= 1.15 || (relativeEnergy >= 0.4 && selectivity >= 1.24);
 
-    // Also require the newer half itself to carry meaningful target energy (not just a dying echo)
     const newerRelative = newerScore / Math.max(1e-6, totalRms);
     const polyphonicTargetMatch =
       relativeEnergy >= 0.28 &&
       newerRelative >= 0.24 &&
-      selectivity >= 1.18 &&
+      selectivity >= 1.22 &&
       hasFreshRise;
 
     return { polyphonicTargetMatch, targetEnergyRise };

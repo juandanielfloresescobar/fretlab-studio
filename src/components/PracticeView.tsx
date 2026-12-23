@@ -11,6 +11,7 @@ import {
   Gauge,
   Hand,
   HelpCircle,
+  Mic,
   Play,
   RotateCcw,
   ShieldAlert,
@@ -54,6 +55,11 @@ import {
   getDailyRoutine,
   type PracticeProgressState,
 } from '../practice/progressStore';
+import {
+  analyzePracticeTake,
+  TakeCaptureTracker,
+  type SessionCoachReport,
+} from '../practice/sessionCoach';
 import {
   OneMinuteChangesStage,
   StrummingPatternsStage,
@@ -283,6 +289,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [speedTrainer, setSpeedTrainer] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
+  const [isCoachListening, setIsCoachListening] = useState(false);
+  const [coachNotesCount, setCoachNotesCount] = useState(0);
+  const [coachReport, setCoachReport] = useState<SessionCoachReport | null>(null);
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
   const [dismissedTuningKey, setDismissedTuningKey] = useState<string | null>(null);
 
@@ -297,6 +306,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [beatPulse, setBeatPulse] = useState(-1);
 
   const stabilizerRef = useRef(new LiveNoteStabilizer());
+  const coachTrackerRef = useRef(new TakeCaptureTracker());
+  const coachStartedAtRef = useRef<number>(0);
+  const lapResetTimerRef = useRef<number | null>(null);
+  const lapResetPendingRef = useRef(false);
   const stepIdxRef = useRef(0);
   const stepExpectedTimeRef = useRef<number>(0);
   const wrongInPassRef = useRef(0);
@@ -307,27 +320,31 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const previewTimersRef = useRef<number[]>([]);
   const bpmRef = useRef(bpm);
   const drumVolRef = useRef(drumVol);
+  const drumsOnRef = useRef(drumsOn);
   const modeRef = useRef(mode);
   const speedTrainerRef = useRef(speedTrainer);
   const exerciseRef = useRef(exercise);
   const calibrationRef = useRef(calibration);
+  const isCoachListeningRef = useRef(isCoachListening);
 
   useEffect(() => {
     bpmRef.current = bpm;
     drumVolRef.current = drumVol;
+    drumsOnRef.current = drumsOn;
     modeRef.current = mode;
     speedTrainerRef.current = speedTrainer;
     exerciseRef.current = exercise;
     calibrationRef.current = calibration;
     stepIdxRef.current = stepIdx;
-  }, [bpm, drumVol, mode, speedTrainer, exercise, calibration, stepIdx]);
+    isCoachListeningRef.current = isCoachListening;
+  }, [bpm, drumVol, drumsOn, mode, speedTrainer, exercise, calibration, stepIdx, isCoachListening]);
 
   useEffect(() => {
-    onPracticeActiveChange?.(isRunning || drumsOn || isPreviewing || subTrainerActive);
+    onPracticeActiveChange?.(isRunning || drumsOn || isPreviewing || isCoachListening || subTrainerActive);
     return () => {
       onPracticeActiveChange?.(false);
     };
-  }, [isRunning, drumsOn, isPreviewing, subTrainerActive, onPracticeActiveChange]);
+  }, [isRunning, drumsOn, isPreviewing, isCoachListening, subTrainerActive, onPracticeActiveChange]);
 
   const tuning = getTuningById(tuningId);
   const recommendedTuning = getTuningById(exercise.recommendedTuning);
@@ -350,63 +367,83 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     previewTimersRef.current = [];
   };
 
+  const clearLapResetTimer = () => {
+    if (lapResetTimerRef.current !== null) {
+      window.clearTimeout(lapResetTimerRef.current);
+      lapResetTimerRef.current = null;
+    }
+    lapResetPendingRef.current = false;
+  };
+
   const stopPreview = () => {
     clearPreviewTimers();
     setIsPreviewing(false);
   };
 
-  const triggerCelebration = (nextBpm?: number) => {
+  const triggerCelebration = (customMsg?: string) => {
     if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
-    setCelebrationMsg(
-      nextBpm ? `✓ Vuelta limpia · Speed Trainer → ${nextBpm} BPM` : '✓ ¡Vuelta limpia completada!',
-    );
+    setCelebrationMsg(customMsg ?? '✓ ¡Vuelta limpia completada!');
     celebrateTimerRef.current = window.setTimeout(() => setCelebrationMsg(null), 2800);
   };
 
-  const stopPractice = () => {
+  const stopPractice = (keepDrums = false) => {
     stopPreview();
+    clearLapResetTimer();
     if (countInTimerRef.current !== null) {
       window.clearTimeout(countInTimerRef.current);
       countInTimerRef.current = null;
     }
     setCountInBeat(null);
     setIsRunning(false);
-    setDrumsOn(false);
-    setBeatPulse(-1);
-    setLiveMidi(0);
-    ampEngine.rhythm.stop();
+    setIsCoachListening(false);
+    if (!keepDrums) {
+      setDrumsOn(false);
+      setBeatPulse(-1);
+      ampEngine.rhythm.stop();
+    }
     stabilizerRef.current.reset();
   };
 
   const resetRun = () => {
     stopPreview();
+    clearLapResetTimer();
     setStepIdx(0);
     stepIdxRef.current = 0;
     setStepVerdicts({});
     setLastEvent(null);
     setHitEffect(null);
-    setLiveMidi(0);
     wrongInPassRef.current = 0;
     stabilizerRef.current.reset();
   };
 
+  const jumpToStep = (idx: number) => {
+    clearLapResetTimer();
+    stepIdxRef.current = idx;
+    setStepIdx(idx);
+    stabilizerRef.current.reset();
+  };
+
   const selectExercise = (nextEx: PracticeExercise) => {
-    stopPractice();
+    // Keep standalone drums playing seamlessly while browsing exercises!
+    stopPractice(drumsOnRef.current);
     setSelectedId(nextEx.id);
     setBpm(nextEx.defaultBpm);
     setPattern(nextEx.defaultPattern);
     setStepIdx(0);
+    stepIdxRef.current = 0;
     setStepVerdicts({});
     setLastEvent(null);
     setHitEffect(null);
-    setLiveMidi(0);
     setCleanLoops(0);
+    setCoachReport(null);
     wrongInPassRef.current = 0;
   };
 
   const toggleDrums = async () => {
     if (mode === 'play-along' && isRunning) {
-      setDrumsOn((prev) => !prev);
+      const next = !drumsOn;
+      setDrumsOn(next);
+      ampEngine.rhythm.setVolume(next ? drumVolRef.current / 100 : 0);
       return;
     }
     if (drumsOn) {
@@ -421,6 +458,35 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     ampEngine.rhythm.setVolume(drumVolRef.current / 100);
     setDrumsOn(true);
     ampEngine.rhythm.start((tick) => setBeatPulse(tick.beat));
+  };
+
+  const toggleCoachListening = async () => {
+    if (isCoachListening) {
+      const durationSec = Math.max(0.5, (performance.now() - coachStartedAtRef.current) / 1000);
+      const report = analyzePracticeTake(
+        coachTrackerRef.current.getNotes(),
+        exerciseRef.current,
+        durationSec,
+        bpmRef.current,
+      );
+      setIsCoachListening(false);
+      setCoachReport(report);
+      if (report.verdictLevel === 'great') {
+        setCleanLoops((c) => c + 1);
+        onRecordCleanPass(exerciseRef.current.id, bpmRef.current, exerciseRef.current.steps.length);
+      }
+      return;
+    }
+
+    // Start non-blocking full-take Coach listening (keeps drums playing if already on!)
+    stopPractice(true);
+    await ampEngine.ensureInitialized();
+    coachTrackerRef.current.reset();
+    coachStartedAtRef.current = performance.now();
+    setCoachNotesCount(0);
+    setCoachReport(null);
+    setLastEvent(null);
+    setIsCoachListening(true);
   };
 
   const handleTapTempo = () => {
@@ -462,9 +528,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   const bumped = Math.min(165, bpmRef.current + 5);
                   setBpm(bumped);
                   ampEngine.rhythm.setBpm(bumped);
-                  triggerCelebration(bumped);
+                  triggerCelebration(`✓ Vuelta limpia · Speed Trainer → ${bumped} BPM`);
                 } else {
-                  triggerCelebration();
+                  triggerCelebration('✓ ¡Vuelta limpia completada!');
                 }
               }
               wrongInPassRef.current = 0;
@@ -480,10 +546,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   const startPractice = async () => {
     stopPreview();
+    setIsCoachListening(false);
+    setCoachReport(null);
     await ampEngine.ensureInitialized();
     resetRun();
 
     if (mode === 'wait') {
+      // Keep standalone drums running in Wait Mode!
       setIsRunning(true);
       stepExpectedTimeRef.current = performance.now();
       return;
@@ -534,15 +603,30 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   }, [pattern]);
 
   useEffect(() => {
-    ampEngine.rhythm.setVolume(drumsOn ? drumVol / 100 : 0);
+    // Only adjust volume when PracticeView's drums are active (never mute global metronome on mount!)
+    if (drumsOn) {
+      ampEngine.rhythm.setVolume(drumVol / 100);
+    }
   }, [drumVol, drumsOn]);
+
+  useEffect(() => {
+    if (!coachReport) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCoachReport(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [coachReport]);
 
   useEffect(() => {
     return () => {
       clearPreviewTimers();
+      clearLapResetTimer();
       if (countInTimerRef.current !== null) window.clearTimeout(countInTimerRef.current);
       if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
-      ampEngine.rhythm.stop();
+      if (drumsOnRef.current) {
+        ampEngine.rhythm.stop();
+      }
     };
   }, []);
 
@@ -557,12 +641,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       const curIdx = stepIdxRef.current;
       const step = ex.steps[curIdx];
       const expectedMidi = step && step.kind !== 'chord' ? step.midi : undefined;
+      const stepByStepActive = isRunning && !lapResetPendingRef.current;
       const reading = ampEngine.readPitch(
         tuning,
         cal.noiseFloorDb,
         440,
-        isRunning ? expectedMidi : undefined,
-        isRunning ? stabilizerRef.current.getSuppressedMidi() : null,
+        stepByStepActive ? expectedMidi : undefined,
+        stepByStepActive ? stabilizerRef.current.getSuppressedMidi() : null,
       );
 
       if (reading) {
@@ -571,8 +656,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           if (reading.nearestMidi !== lastLiveMidi) {
             lastLiveMidi = reading.nearestMidi;
             setLiveMidi(reading.nearestMidi);
+            const cSign = reading.cents >= 0 ? '+' : '';
             setLiveNoteText(
-              `${reading.noteNameEs} (${reading.noteName}${reading.octave}) · ${Math.round(reading.frequency)} Hz`,
+              `${reading.noteNameEs} (${reading.noteName}${reading.octave}) · ${Math.round(reading.frequency)} Hz · ${cSign}${Math.round(reading.cents)}¢`,
             );
           }
         } else if (lastLiveMidi !== 0 && ts - lastLiveSignalTs > 260) {
@@ -581,7 +667,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           setLiveNoteText(null);
         }
 
-        if (isRunning) {
+        // Full-take Free-Flow Coach Capture (unbiased, never blocks or overrides what you play!)
+        if (isCoachListeningRef.current) {
+          const captured = coachTrackerRef.current.ingest(reading, cal.noiseFloorDb);
+          if (captured) {
+            setCoachNotesCount(coachTrackerRef.current.getNotes().length);
+          }
+        }
+
+        if (stepByStepActive) {
           const beatMs = (60 / Math.max(45, bpmRef.current)) * 1000;
           const minIntervalMs =
             modeRef.current === 'wait'
@@ -631,21 +725,31 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               stabilizerRef.current.acknowledgeStepAdvance(step.midi, reading.timestampMs);
               const nextIdx = curIdx + 1;
               if (nextIdx >= ex.steps.length) {
-                if (wrongInPassRef.current === 0) {
+                const hadWrong = wrongInPassRef.current > 0;
+                if (!hadWrong) {
                   setCleanLoops((c) => c + 1);
                   onRecordCleanPass(ex.id, bpmRef.current, ex.steps.length);
                   if (speedTrainerRef.current) {
                     const bumped = Math.min(165, bpmRef.current + 5);
                     setBpm(bumped);
-                    triggerCelebration(bumped);
+                    triggerCelebration(`✓ Vuelta limpia · Speed Trainer → ${bumped} BPM`);
                   } else {
-                    triggerCelebration();
+                    triggerCelebration('✓ ¡Vuelta limpia completada!');
                   }
+                } else {
+                  triggerCelebration(`Vuelta terminada (${ex.steps.length}/${ex.steps.length}) · Siguiente ronda...`);
                 }
-                wrongInPassRef.current = 0;
-                stepIdxRef.current = 0;
-                setStepIdx(0);
-                setStepVerdicts({});
+                // Brief 650ms visible completion pause so it NEVER looks like a jarring jump backwards!
+                lapResetPendingRef.current = true;
+                lapResetTimerRef.current = window.setTimeout(() => {
+                  lapResetTimerRef.current = null;
+                  lapResetPendingRef.current = false;
+                  wrongInPassRef.current = 0;
+                  stepIdxRef.current = 0;
+                  setStepIdx(0);
+                  setStepVerdicts({});
+                  stabilizerRef.current.reset();
+                }, 650);
               } else {
                 stepIdxRef.current = nextIdx;
                 setStepIdx(nextIdx);
@@ -982,7 +1086,17 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               title="Muestra paso a paso cómo colocar los dedos, trastes y púa antes de practicar"
             >
               {isPreviewing ? <Square size={10} fill="currentColor" /> : <Eye size={12} />}
-              <span>{isPreviewing ? 'Detener Preview' : 'Ver Preview'}</span>
+              <span>{isPreviewing ? 'Detener' : 'Preview'}</span>
+            </button>
+            <button
+              id="btn-coach-listen"
+              type="button"
+              className={`btn btn-xs ${isCoachListening ? 'btn-inv' : ''}`}
+              onClick={() => void toggleCoachListening()}
+              title="Te escucha tocar toda la toma sin bloquear nada y al terminar te dice qué salió bien y qué mejorar"
+            >
+              {isCoachListening ? <Square size={10} fill="currentColor" /> : <Mic size={11} />}
+              <span>{isCoachListening ? `Evaluar (${coachNotesCount})` : 'Escucharme'}</span>
             </button>
             <button id="btn-exercise-reset" type="button" className="btn btn-xs btn-ghost" onClick={resetRun} title="Reiniciar pasos">
               <RotateCcw size={11} />
@@ -991,7 +1105,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               id="btn-exercise-start"
               type="button"
               className="btn btn-xs btn-inv"
-              onClick={() => (activeBusy ? stopPractice() : void startPractice())}
+              onClick={() => (activeBusy ? stopPractice(mode === 'wait' && drumsOn) : void startPractice())}
             >
               {activeBusy ? <Square size={10} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
               <span>{activeBusy ? 'Detener' : 'Practicar'}</span>
@@ -1279,14 +1393,18 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           )}
         </div>
 
-        {/* Animated Steps Runway */}
+        {/* Animated Steps Runway (clickable to jump to or repeat any step freely) */}
         <div className="steps-ribbon" aria-label="Pasos del ejercicio">
           {exercise.steps.map((st, idx) => {
             const v = stepVerdicts[idx];
             return (
-              <div
+              <button
                 key={idx}
+                type="button"
                 className={`step-card ${idx === stepIdx ? 'current' : ''} ${v ? `verdict-${v}` : ''}`}
+                style={{ cursor: 'pointer', textAlign: 'left' }}
+                title={`Ir al paso #${idx + 1}: ${st.label}`}
+                onClick={() => jumpToStep(idx)}
               >
                 <span className="step-sub">
                   #{idx + 1} {st.shortTag ? `· ${st.shortTag}` : ''}
@@ -1306,38 +1424,61 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                         ? 'Al aire'
                         : `Dedo ${st.finger}`)}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
 
-        {/* Honest Feedback Bar + False-Error Audit Hook */}
+        {/* Honest Feedback Bar + Live Coach Status + False-Error Audit Hook */}
         <div className={`feedback-bar ${lastEvent ? lastEvent.verdict : ''}`} style={{ padding: '6px 10px' }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              {lastEvent ? (
+              {isCoachListening ? (
+                <>
+                  <span className="verdict-pill correct">● ESCUCHANDO TOMA</span>
+                  <strong style={{ fontSize: 12 }}>
+                    Toca a tu ritmo sin bloqueo ({coachNotesCount} nota{coachNotesCount === 1 ? '' : 's'} capturada
+                    {coachNotesCount === 1 ? '' : 's'})
+                  </strong>
+                  {liveNoteText && <span className="mono-strong">· Ahora: ♪ {liveNoteText}</span>}
+                </>
+              ) : lastEvent ? (
                 <>
                   <span className={`verdict-pill ${lastEvent.verdict}`}>{VERDICT_LABEL[lastEvent.verdict]}</span>
                   <strong style={{ fontSize: 12 }}>{lastEvent.reasonEs}</strong>
                 </>
+              ) : liveNoteText ? (
+                <>
+                  <span className="verdict-pill close">♪ EN VIVO</span>
+                  <strong style={{ fontSize: 12 }}>Tu guitarra está sonando: {liveNoteText}</strong>
+                </>
               ) : (
                 <span className="mono">
-                  Pulsa <strong>Ver Preview</strong> para ver dedos y trastes en acción, o{' '}
-                  <strong>Practicar [Espacio]</strong> para tocarlo tú.
+                  Pulsa <strong>Escucharme</strong> para tocar libre y recibir un diagnóstico completo, o{' '}
+                  <strong>Practicar [Espacio]</strong> paso a paso.
                 </span>
               )}
             </div>
-            {lastEvent && (
+            {lastEvent && !isCoachListening && (
               <div className="mono" style={{ marginTop: 2 }}>
-                {lastEvent.detectedLabel} ({lastEvent.detectedFreqHz} Hz) · Claridad {Math.round(lastEvent.clarity * 100)}%
-                · {lastEvent.centsOff > 0 ? '+' : ''}
+                Escuchado: <strong>{lastEvent.detectedLabel}</strong> ({lastEvent.detectedFreqHz} Hz) · Claridad{' '}
+                {Math.round(lastEvent.clarity * 100)}% · {lastEvent.centsOff > 0 ? '+' : ''}
                 {lastEvent.centsOff}¢ · {lastEvent.db} dB
               </div>
             )}
           </div>
 
           <div style={{ display: 'flex', gap: 5, flexShrink: 0, flexWrap: 'wrap' }}>
-            {lastEvent && (lastEvent.verdict === 'wrong' || lastEvent.verdict === 'close') && (
+            {isCoachListening && (
+              <button
+                type="button"
+                className="btn btn-xs btn-inv"
+                onClick={() => void toggleCoachListening()}
+              >
+                <Square size={10} fill="currentColor" /> Detener y Evaluar
+              </button>
+            )}
+            {lastEvent && !isCoachListening && (lastEvent.verdict === 'wrong' || lastEvent.verdict === 'close') && (
               <button
                 id="btn-flag-last-false-error"
                 type="button"
@@ -1364,6 +1505,194 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         </div>
       </section>
+      )}
+
+      {/* Full-Take Session Coach Report Modal (Pure Monochrome, Zero Page Scroll) */}
+      {coachReport && (
+        <div className="shortcuts-overlay" onClick={() => setCoachReport(null)}>
+          <div
+            id="session-coach-modal"
+            className="tuner-modal-card"
+            style={{ maxWidth: 660 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Evaluación completa de tu toma"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="panel-head" style={{ marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span
+                  className={`verdict-pill ${
+                    coachReport.verdictLevel === 'great'
+                      ? 'correct'
+                      : coachReport.verdictLevel === 'needs-work' || coachReport.verdictLevel === 'empty'
+                        ? 'wrong'
+                        : 'close'
+                  }`}
+                >
+                  {coachReport.verdictLevel === 'free-practice'
+                    ? 'PRÁCTICA LIBRE'
+                    : coachReport.verdictLevel === 'great'
+                      ? '✓ EXCELENTE'
+                      : coachReport.verdictLevel === 'good'
+                        ? '~ EN CAMINO'
+                        : coachReport.verdictLevel === 'empty'
+                          ? 'SIN SEÑAL'
+                          : 'A PULIR'}
+                </span>
+                <h2 className="panel-title" style={{ fontSize: 15 }}>
+                  {coachReport.headlineEs}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => setCoachReport(null)}
+                aria-label="Cerrar evaluación"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--fg-secondary)', lineHeight: 1.4 }}>
+              {coachReport.summaryEs}
+            </p>
+
+            {/* 4 Honest Measured KPIs */}
+            <div className="kpi-strip" style={{ marginBottom: 10 }}>
+              <div className="kpi-tile">
+                <div className="section-kicker">Notas tocadas</div>
+                <div className="kpi-val" style={{ fontSize: 17 }}>
+                  {coachReport.notesPlayedCount} <span className="mono">({coachReport.durationSec}s)</span>
+                </div>
+              </div>
+              <div className="kpi-tile">
+                <div className="section-kicker">Claridad limpia</div>
+                <div className="kpi-val" style={{ fontSize: 17 }}>
+                  {coachReport.avgClarityPct}%
+                </div>
+              </div>
+              <div className="kpi-tile">
+                <div className="section-kicker">Afinación media</div>
+                <div className="kpi-val" style={{ fontSize: 17 }}>
+                  {coachReport.avgCents >= 0 ? `+${coachReport.avgCents}¢` : `${coachReport.avgCents}¢`}
+                </div>
+              </div>
+              <div className="kpi-tile">
+                <div className="section-kicker">Pulso real</div>
+                <div className="kpi-val" style={{ fontSize: 17 }}>
+                  {coachReport.estimatedBpm !== null ? `${coachReport.estimatedBpm} BPM` : '—'}
+                </div>
+              </div>
+            </div>
+
+            {/* Strengths vs Concrete Improvements */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+              <div className="kpi-tile" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div className="section-kicker">✓ Qué te salió bien</div>
+                {coachReport.strengthsEs.length === 0 ? (
+                  <span className="mono">Haz una toma con al menos 4 notas para medir puntos fuertes.</span>
+                ) : (
+                  <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11.5, lineHeight: 1.4 }}>
+                    {coachReport.strengthsEs.map((item, i) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="kpi-tile" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div className="section-kicker">→ Qué te falta / cómo corregir</div>
+                {coachReport.improvementsEs.length === 0 ? (
+                  <span className="mono">Todo limpio en esta toma. ¡Sube +5 BPM cuando quieras!</span>
+                ) : (
+                  <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11.5, lineHeight: 1.4 }}>
+                    {coachReport.improvementsEs.map((item, i) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {/* Honest Step Map OR Played Notes Sequence */}
+            {coachReport.verdictLevel !== 'free-practice' && coachReport.notesPlayedCount > 0 ? (
+              <div style={{ marginBottom: 10 }}>
+                <div className="section-kicker" style={{ marginBottom: 4 }}>
+                  Detalle real paso a paso ({coachReport.matchedSteps}/{coachReport.totalSteps})
+                </div>
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  {coachReport.stepComparisons.map((sc) => (
+                    <span
+                      key={sc.stepIndex}
+                      className={`verdict-pill ${
+                        sc.status === 'matched' ? 'correct' : sc.status === 'wrong' ? 'wrong' : 'uncertain'
+                      }`}
+                      style={{ fontSize: 10 }}
+                      title={
+                        sc.status === 'matched'
+                          ? `Acertado: ${sc.playedLabel}`
+                          : sc.status === 'wrong'
+                            ? `Pedía ${sc.expectedLabel}, tocaste ${sc.playedLabel}`
+                            : `No detectado (${sc.expectedLabel})`
+                      }
+                    >
+                      #{sc.stepIndex + 1} {sc.status === 'matched' ? '✓' : sc.status === 'wrong' ? `✕ ${sc.playedLabel?.split(' ')[0]}` : '—'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : coachReport.playedSequencePreview.length > 0 ? (
+              <div style={{ marginBottom: 10 }}>
+                <div className="section-kicker" style={{ marginBottom: 4 }}>
+                  Notas reales que tocaste
+                </div>
+                <div className="mono" style={{ lineHeight: 1.45 }}>
+                  {coachReport.playedSequencePreview.join(' → ')}
+                  {coachReport.notesPlayedCount > coachReport.playedSequencePreview.length ? ' …' : ''}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Action Buttons */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+              {coachReport.avgCents <= -18 && (
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => {
+                    setCoachReport(null);
+                    onOpenGuidedTuner(exercise.recommendedTuning);
+                  }}
+                >
+                  <Gauge size={11} /> Abrir Afinador [T]
+                </button>
+              )}
+              {coachReport.estimatedBpm !== null && (
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => {
+                    setBpm(Math.max(45, Math.min(165, coachReport.estimatedBpm!)));
+                    setCoachReport(null);
+                  }}
+                >
+                  Ajustar a {coachReport.estimatedBpm} BPM
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-xs btn-inv"
+                onClick={() => void toggleCoachListening()}
+              >
+                <Mic size={11} /> Nueva toma
+              </button>
+              <button type="button" className="btn btn-xs btn-ghost" onClick={() => setCoachReport(null)}>
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
