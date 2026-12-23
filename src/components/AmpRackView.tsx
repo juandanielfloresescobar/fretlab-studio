@@ -146,13 +146,17 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
       frame++;
       if (frame % 6 === 0) {
         if (gateStatusRef.current) {
+          const lrTag =
+            tel.outputDb > -65
+              ? Math.abs(tel.outputLeftDb - tel.outputRightDb) <= 1.5
+                ? ' · L=R'
+                : ` · L${Math.round(tel.outputLeftDb)}/R${Math.round(tel.outputRightDb)}`
+              : '';
           gateStatusRef.current.textContent = tel.monitorMuted
             ? 'MUTE WEB'
             : tel.gateEnabled
-              ? tel.gateOpen
-                ? 'GATE ABIERTA'
-                : 'GATE CERRADA'
-              : 'SUSTAIN LIBRE';
+              ? `${tel.gateOpen ? 'GATE ABIERTA' : 'GATE CERRADA'}${lrTag}`
+              : `SUSTAIN LIBRE${lrTag}`;
         }
 
         const reading = ampEngine.readPitch(getTuningById(tuningIdRef.current), noiseFloorRef.current);
@@ -654,9 +658,9 @@ export const AmpRackView: React.FC<AmpRackViewProps> = ({
           </div>
           <canvas ref={scopeCanvasRef} width={280} height={52} className="scope-canvas" />
           <p className="mono" style={{ margin: '5px 0 0', lineHeight: 1.32, fontSize: 10 }}>
-            <strong>Behringer:</strong> usa <strong>Ch 2 · Inst</strong> y apaga Direct Monitor.{' '}
-            <strong>Mac:</strong> en el ícono naranja de micrófono elige <strong>Estándar</strong> (no «Aislamiento de
-            voz») para no cortar las cuerdas al vibrar.
+            <strong>Behringer:</strong> usa <strong>Ch 1</strong>, <strong>Ch 2</strong> o <strong>Mezcla</strong> según
+            tu entrada y <strong>apaga Direct Monitor</strong> (si queda activo, Entrada 1 suena solo a la izquierda).{' '}
+            <strong>Mac:</strong> ícono naranja de micrófono → <strong>Estándar</strong>.
           </p>
         </section>
       </div>

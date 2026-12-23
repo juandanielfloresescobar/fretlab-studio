@@ -31,10 +31,11 @@ describe('Guitar DSP Chain Integrity & Sustain Safety', () => {
     expect(afterGain).toBeGreaterThan(0.95);
     expect(afterGain).toBeLessThan(1.05);
 
-    // Ensure zero NaN/Infinity values in normalized buffers
+    // Ensure zero NaN/Infinity values and exact L === R stereo parity
     for (let i = 0; i < len; i++) {
       expect(Number.isFinite(chL[i])).toBe(true);
       expect(Number.isFinite(chR[i])).toBe(true);
+      expect(chL[i]).toBe(chR[i]);
     }
   });
 

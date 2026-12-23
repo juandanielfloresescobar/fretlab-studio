@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -112,12 +112,17 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   const latencySpanRef = useRef<HTMLSpanElement | null>(null);
   const clipTagRef = useRef<HTMLSpanElement | null>(null);
   const themeRef = useRef(theme);
+  const channelModeRef = useRef(channelMode);
+  const isConnectedRef = useRef(isConnected);
+  const [suggestedChannel, setSuggestedChannel] = useState<'ch1' | 'ch2' | null>(null);
 
   useEffect(() => {
     themeRef.current = theme;
-  }, [theme]);
+    channelModeRef.current = channelMode;
+    isConnectedRef.current = isConnected;
+  }, [theme, channelMode, isConnected]);
 
-  // 60fps pure monochrome B&W VU meter
+  // 60fps pure monochrome B&W VU meter + automatic Ch1/Ch2 mismatch check
   useEffect(() => {
     let rafId = 0;
     let frame = 0;
@@ -162,12 +167,27 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
       }
 
       frame++;
-      if (frame % 20 === 0 && latencySpanRef.current) {
-        if (ampEngine.isReady) {
-          const latStr = tel.latencyMs > 0 ? `${tel.latencyMs.toFixed(0)}ms` : '<10ms';
-          latencySpanRef.current.textContent = `${latStr} · ${(tel.sampleRate / 1000).toFixed(1)}k`;
-        } else {
-          latencySpanRef.current.textContent = 'En espera';
+      if (frame % 20 === 0) {
+        if (latencySpanRef.current) {
+          if (ampEngine.isReady) {
+            const latStr = tel.latencyMs > 0 ? `${tel.latencyMs.toFixed(0)}ms` : '<10ms';
+            latencySpanRef.current.textContent = `${latStr} · ${(tel.sampleRate / 1000).toFixed(1)}k`;
+          } else {
+            latencySpanRef.current.textContent = 'En espera';
+          }
+        }
+
+        if (!isConnectedRef.current || channelModeRef.current === 'mix') {
+          setSuggestedChannel((cur) => (cur === null ? null : null));
+        } else if (channelModeRef.current === 'ch2' && tel.ch1Db > -48 && tel.ch1Db > tel.ch2Db + 12) {
+          setSuggestedChannel((cur) => (cur === 'ch1' ? 'ch1' : 'ch1'));
+        } else if (channelModeRef.current === 'ch1' && tel.ch2Db > -48 && tel.ch2Db > tel.ch1Db + 12) {
+          setSuggestedChannel((cur) => (cur === 'ch2' ? 'ch2' : 'ch2'));
+        } else if (
+          (channelModeRef.current === 'ch1' && tel.ch1Db > -48) ||
+          (channelModeRef.current === 'ch2' && tel.ch2Db > -48)
+        ) {
+          setSuggestedChannel((cur) => (cur === null ? null : null));
         }
       }
 
@@ -471,6 +491,39 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             .join(' / ')}
           . En Mac cambia también el ícono naranja de micrófono a modo «Estándar» (no «Aislamiento de voz») para que no
           corte las cuerdas al vibrar.
+        </div>
+      )}
+      {!connectError && isConnected && suggestedChannel && (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '4px 12px',
+            borderTop: '1px solid var(--border-strong)',
+            background: 'var(--bg-inset)',
+            color: 'var(--fg-primary)',
+            fontSize: 11,
+            fontWeight: 600,
+          }}
+        >
+          <span>
+            Detectamos señal de guitarra en{' '}
+            <strong>{suggestedChannel === 'ch1' ? 'Entrada 1 (Ch 1)' : 'Entrada 2 (Ch 2 · Inst)'}</strong>, pero tienes
+            seleccionado <strong>{channelMode === 'ch1' ? 'Ch 1' : 'Ch 2 · Inst'}</strong>.
+          </span>
+          <button
+            type="button"
+            className="btn btn-xs btn-inv"
+            onClick={() => {
+              onSelectChannelMode(suggestedChannel);
+              setSuggestedChannel(null);
+            }}
+          >
+            Cambiar a {suggestedChannel === 'ch1' ? 'Ch 1' : 'Ch 2 · Inst'}
+          </button>
         </div>
       )}
     </header>

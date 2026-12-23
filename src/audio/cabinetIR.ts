@@ -141,10 +141,9 @@ export function normalizeIrPassband(channels: Float32Array[], sampleRate: number
 }
 
 /**
- * Generates a clean, minimum-phase, zero-comb-filter 2-channel Guitar Speaker Cabinet IR.
- * Uses a pure unit impulse shaped by physical speaker HPF, cabinet warmth, vocal midrange
- * speaker voicing, gentle cone breakup notch, and steep 24 dB/oct paper-cone roll-off,
- * normalized to exact 0 dB passband unity gain so notes sustain openly with zero tin-can phase artifacts.
+ * Generates a clean, minimum-phase, zero-comb-filter 2-channel Guitar Speaker Cabinet IR
+ * with exact L === R dual-mono parity (0.00 dB left/right imbalance on every browser)
+ * and exact 0 dB passband unity gain across guitar fundamentals (220 - 1100 Hz).
  */
 export async function createCabinetIR(
   sampleRate: number,
@@ -152,12 +151,11 @@ export async function createCabinetIR(
 ): Promise<AudioBuffer> {
   const spec = CABINET_SPECS[type];
   const length = Math.max(1024, Math.floor((sampleRate * spec.decayMs) / 1000));
-  const offline = new OfflineAudioContext(2, length, sampleRate);
+  const offline = new OfflineAudioContext(1, length, sampleRate);
 
-  // Pure unit impulse (zero discrete multi-ms echo taps -> zero comb-filter phase cancellation!)
-  const impulse = offline.createBuffer(2, length, sampleRate);
+  // Pure mono unit impulse -> zero discrete echo spikes, zero L/R channel mismatch
+  const impulse = offline.createBuffer(1, length, sampleRate);
   impulse.getChannelData(0)[0] = 1.0;
-  impulse.getChannelData(1)[0] = 1.0;
 
   const src = offline.createBufferSource();
   src.buffer = impulse;
@@ -193,20 +191,6 @@ export async function createCabinetIR(
   lp2.frequency.value = spec.lowPassHz * 1.1;
   lp2.Q.value = 0.7;
 
-  // Gentle stereo dual-mic voicing (L = slightly brighter SM57 axis, R = slightly warmer R121 off-axis)
-  const splitter = offline.createChannelSplitter(2);
-  const merger = offline.createChannelMerger(2);
-
-  const micLeftShelf = offline.createBiquadFilter();
-  micLeftShelf.type = 'highshelf';
-  micLeftShelf.frequency.value = 2400;
-  micLeftShelf.gain.value = 0.7;
-
-  const micRightShelf = offline.createBiquadFilter();
-  micRightShelf.type = 'highshelf';
-  micRightShelf.frequency.value = 2400;
-  micRightShelf.gain.value = -0.7;
-
   let prev: AudioNode = src;
   prev.connect(hp);
   hp.connect(thump);
@@ -225,22 +209,21 @@ export async function createCabinetIR(
   prev.connect(fizzNotch);
   fizzNotch.connect(lp1);
   lp1.connect(lp2);
-  lp2.connect(splitter);
-
-  splitter.connect(micLeftShelf, 0);
-  splitter.connect(micRightShelf, 1);
-  micLeftShelf.connect(merger, 0, 0);
-  micRightShelf.connect(merger, 0, 1);
-  merger.connect(offline.destination);
+  lp2.connect(offline.destination);
 
   src.start(0);
 
-  const rendered = await offline.startRendering();
+  const renderedMono = await offline.startRendering();
+  const monoData = renderedMono.getChannelData(0);
 
   // Exact 0 dB unity gain normalization across guitar fundamentals (220 - 1100 Hz)
-  normalizeIrPassband([rendered.getChannelData(0), rendered.getChannelData(1)], sampleRate, 1.0);
+  normalizeIrPassband([monoData], sampleRate, 1.0);
 
-  return rendered;
+  // Duplicate identical samples to Left & Right channels for mathematically centered stereo
+  const stereoBuffer = new AudioBuffer({ numberOfChannels: 2, length, sampleRate });
+  stereoBuffer.getChannelData(0).set(monoData);
+  stereoBuffer.getChannelData(1).set(monoData);
+  return stereoBuffer;
 }
 
 export function createReverbIR(ctx: BaseAudioContext, type: ReverbType = 'room'): AudioBuffer {

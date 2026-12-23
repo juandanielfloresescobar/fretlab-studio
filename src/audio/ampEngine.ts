@@ -26,6 +26,10 @@ export interface InputAudioDiagnostics {
 export interface StudioTelemetry {
   inputDb: number;
   outputDb: number;
+  outputLeftDb: number;
+  outputRightDb: number;
+  ch1Db: number;
+  ch2Db: number;
   isClipping: boolean;
   latencyMs: number;
   sampleRate: number;
@@ -58,6 +62,8 @@ export class GuitarAmpEngine {
   private splitter: ChannelSplitterNode | null = null;
   private ch1Gain: GainNode | null = null;
   private ch2Gain: GainNode | null = null;
+  private ch1Analyser: AnalyserNode | null = null;
+  private ch2Analyser: AnalyserNode | null = null;
   private inputBus: GainNode | null = null;
   private inputChannelCount = 2;
   private inputDiagnostics: InputAudioDiagnostics | null = null;
@@ -73,6 +79,7 @@ export class GuitarAmpEngine {
   private gateUsesWorklet = false;
   private gateIsOpen = true;
   private compressor: DynamicsCompressorNode | null = null;
+  private compMakeup: GainNode | null = null;
 
   private preDriveHp: BiquadFilterNode | null = null;
   private drivePreGain: GainNode | null = null;
@@ -118,6 +125,9 @@ export class GuitarAmpEngine {
   private safetyLimiter: DynamicsCompressorNode | null = null;
   private monitorGain: GainNode | null = null;
   private postFxAnalyser: AnalyserNode | null = null;
+  private postSplitter: ChannelSplitterNode | null = null;
+  private postLeftAnalyser: AnalyserNode | null = null;
+  private postRightAnalyser: AnalyserNode | null = null;
 
   // Recorder & Looper PCM tap
   private recorderNode: AudioWorkletNode | null = null;
@@ -133,6 +143,7 @@ export class GuitarAmpEngine {
   private pitchAnalyzer = new GuitarPitchAnalyzer(4096);
   private waveBuf = new Float32Array(512);
   private outBuf = new Float32Array(512);
+  private meterScratch = new Float32Array(256);
 
   public readonly rhythm = new RhythmEngine();
   private settings: AmpSettings = { ...AMP_PRESETS[0].settings };
@@ -203,9 +214,12 @@ export class GuitarAmpEngine {
       // Recorder fallback handled gracefully
     }
 
-    // Build shared input bus (live guitar OR demo synth enters here)
+    // Build shared mono input bus (live guitar OR demo synth enters here -> guaranteed centered before stereo FX)
     this.inputBus = ctx.createGain();
     this.inputBus.gain.value = 1.0;
+    this.inputBus.channelCount = 1;
+    this.inputBus.channelCountMode = 'explicit';
+    this.inputBus.channelInterpretation = 'speakers';
 
     // === Branch A: Pre-FX Clean Analysis Bus (down to 52 Hz for Drop C) ===
     this.preFxHp = ctx.createBiquadFilter();
@@ -226,10 +240,17 @@ export class GuitarAmpEngine {
 
     // === Branch B: Guitar Amp + Pedalboard Signal Chain ===
     this.inputGainNode = ctx.createGain();
+    this.inputGainNode.channelCount = 1;
+    this.inputGainNode.channelCountMode = 'explicit';
+    this.inputGainNode.channelInterpretation = 'speakers';
     this.inputBus.connect(this.inputGainNode);
 
     if (this.gateUsesWorklet) {
-      const workletGate = new AudioWorkletNode(ctx, 'noise-gate-processor');
+      const workletGate = new AudioWorkletNode(ctx, 'noise-gate-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+      });
       workletGate.port.onmessage = (ev: MessageEvent<{ open: boolean; enabled: boolean }>) => {
         this.gateIsOpen = ev.data.enabled ? ev.data.open : true;
       };
@@ -239,19 +260,23 @@ export class GuitarAmpEngine {
     }
     this.inputGainNode.connect(this.gateNode);
 
-    // Strictly IN-SERIES studio compressor (never mixed parallel with dry -> zero 6ms phase comb-filtering!)
+    // Strictly IN-SERIES studio compressor + makeup gain (zero 6ms parallel comb-filtering!)
     this.compressor = ctx.createDynamicsCompressor();
     this.compressor.threshold.value = 0;
     this.compressor.knee.value = 0;
     this.compressor.ratio.value = 1;
     this.compressor.attack.value = 0.012;
     this.compressor.release.value = 0.22;
+    this.compMakeup = ctx.createGain();
+    this.compMakeup.gain.value = 1.0;
+
     this.gateNode.connect(this.compressor);
+    this.compressor.connect(this.compMakeup);
 
     // Overdrive / Distortion preamp stage + Post-Drive fizz smoothing filter
     this.preDriveHp = ctx.createBiquadFilter();
     this.preDriveHp.type = 'highpass';
-    this.preDriveHp.frequency.value = 78;
+    this.preDriveHp.frequency.value = 72;
 
     this.drivePreGain = ctx.createGain();
     this.waveShaper = ctx.createWaveShaper();
@@ -262,7 +287,7 @@ export class GuitarAmpEngine {
     this.postDriveLp.Q.value = 0.7;
     this.drivePostGain = ctx.createGain();
 
-    this.compressor.connect(this.preDriveHp);
+    this.compMakeup.connect(this.preDriveHp);
     this.preDriveHp.connect(this.drivePreGain);
     this.drivePreGain.connect(this.waveShaper);
     this.waveShaper.connect(this.postDriveLp);
@@ -286,11 +311,11 @@ export class GuitarAmpEngine {
     this.eqBass.connect(this.eqMid);
     this.eqMid.connect(this.eqTreble);
 
-    // Gentle Tube Power-Amp Sag (transparent on clean presets) & Unity-Gain Cabinet IR Simulator
+    // Gentle Tube Power-Amp Sag & Unity-Gain Centered Stereo Cabinet IR Simulator
     this.powerAmpSag = ctx.createDynamicsCompressor();
-    this.powerAmpSag.threshold.value = 0;
-    this.powerAmpSag.knee.value = 0;
-    this.powerAmpSag.ratio.value = 1;
+    this.powerAmpSag.threshold.value = -4;
+    this.powerAmpSag.knee.value = 8;
+    this.powerAmpSag.ratio.value = 1.6;
     this.powerAmpSag.attack.value = 0.015;
     this.powerAmpSag.release.value = 0.16;
 
@@ -360,24 +385,41 @@ export class GuitarAmpEngine {
     this.reverbDry.connect(this.reverbOut);
     this.reverbWet.connect(this.reverbOut);
 
-    // Master + Smooth Headphone Safety Limiter (prevents clipping without squashing guitar dynamics)
+    // Master + Explicit Stereo Centering + Smooth Headphone Safety Limiter + Live L/R Balance Taps
     this.masterGain = ctx.createGain();
+    this.masterGain.channelCount = 2;
+    this.masterGain.channelCountMode = 'explicit';
+    this.masterGain.channelInterpretation = 'speakers';
+
     this.safetyLimiter = ctx.createDynamicsCompressor();
     this.safetyLimiter.threshold.value = -1.0;
-    this.safetyLimiter.knee.value = 3;
+    this.safetyLimiter.knee.value = 4;
     this.safetyLimiter.ratio.value = 12;
     this.safetyLimiter.attack.value = 0.002;
     this.safetyLimiter.release.value = 0.08;
 
     this.monitorGain = ctx.createGain();
+    this.monitorGain.channelCount = 2;
+    this.monitorGain.channelCountMode = 'explicit';
+    this.monitorGain.channelInterpretation = 'speakers';
+
     this.postFxAnalyser = ctx.createAnalyser();
     this.postFxAnalyser.fftSize = 1024;
     this.postFxAnalyser.smoothingTimeConstant = 0.35;
+
+    this.postSplitter = ctx.createChannelSplitter(2);
+    this.postLeftAnalyser = ctx.createAnalyser();
+    this.postLeftAnalyser.fftSize = 256;
+    this.postRightAnalyser = ctx.createAnalyser();
+    this.postRightAnalyser.fftSize = 256;
 
     this.reverbOut.connect(this.masterGain);
     this.masterGain.connect(this.monitorGain);
     this.monitorGain.connect(this.safetyLimiter);
     this.safetyLimiter.connect(this.postFxAnalyser);
+    this.safetyLimiter.connect(this.postSplitter);
+    this.postSplitter.connect(this.postLeftAnalyser, 0);
+    this.postSplitter.connect(this.postRightAnalyser, 1);
     this.safetyLimiter.connect(ctx.destination);
 
     // Dedicated Stereo Speaker Cabinet + Room Bus for Previews, Chords & Tuner References
@@ -536,11 +578,17 @@ export class GuitarAmpEngine {
     this.splitter = ctx.createChannelSplitter(2);
     this.ch1Gain = ctx.createGain();
     this.ch2Gain = ctx.createGain();
+    this.ch1Analyser = ctx.createAnalyser();
+    this.ch1Analyser.fftSize = 256;
+    this.ch2Analyser = ctx.createAnalyser();
+    this.ch2Analyser.fftSize = 256;
 
     this.mediaSource.connect(this.splitter);
     this.splitter.connect(this.ch1Gain, 0);
+    this.splitter.connect(this.ch1Analyser, 0);
     if (chCount >= 2) {
       this.splitter.connect(this.ch2Gain, 1);
+      this.splitter.connect(this.ch2Analyser, 1);
       this.ch2Gain.connect(this.inputBus!);
     }
     this.ch1Gain.connect(this.inputBus!);
@@ -575,6 +623,14 @@ export class GuitarAmpEngine {
       this.ch2Gain.disconnect();
       this.ch2Gain = null;
     }
+    if (this.ch1Analyser) {
+      this.ch1Analyser.disconnect();
+      this.ch1Analyser = null;
+    }
+    if (this.ch2Analyser) {
+      this.ch2Analyser.disconnect();
+      this.ch2Analyser = null;
+    }
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
@@ -599,7 +655,7 @@ export class GuitarAmpEngine {
       this.ch1Gain.gain.setTargetAtTime(0.0, now, 0.01);
       this.ch2Gain.gain.setTargetAtTime(1.0, now, 0.01);
     } else {
-      // Full 1.0 unity gain on each input so Behringer INST 2 never drops -2.5 dB in Mix mode
+      // Full 1.0 unity gain on each input so Behringer Ch1/Ch2 never loses -2.5 dB in Mix mode
       this.ch1Gain.gain.setTargetAtTime(1.0, now, 0.01);
       this.ch2Gain.gain.setTargetAtTime(1.0, now, 0.01);
     }
@@ -625,19 +681,22 @@ export class GuitarAmpEngine {
       enParam?.setValueAtTime(next.gateEnabled ? 1 : 0, now);
     }
 
-    // Series studio compressor (transparent ratio=1 when disabled -> zero comb-filtering!)
-    if (this.compressor) {
+    // Series studio compressor + automatic makeup gain (zero 6ms parallel comb-filtering!)
+    if (this.compressor && this.compMakeup) {
       if (!next.compEnabled || next.compAmount <= 0) {
         this.compressor.threshold.setTargetAtTime(0, now, 0.015);
         this.compressor.knee.setTargetAtTime(0, now, 0.015);
         this.compressor.ratio.setTargetAtTime(1, now, 0.015);
+        this.compMakeup.gain.setTargetAtTime(1.0, now, 0.015);
       } else {
         const amt = Math.min(100, Math.max(0, next.compAmount));
         const threshold = -10 - (amt / 100) * 16; // -10 .. -26 dB
         const ratio = 1.5 + (amt / 100) * 3.0; // 1.5:1 .. 4.5:1
+        const makeup = 1.0 + (amt / 100) * 0.55; // compensates compression attenuation smoothly
         this.compressor.threshold.setTargetAtTime(threshold, now, 0.015);
         this.compressor.knee.setTargetAtTime(16, now, 0.015);
         this.compressor.ratio.setTargetAtTime(ratio, now, 0.015);
+        this.compMakeup.gain.setTargetAtTime(makeup, now, 0.015);
       }
     }
 
@@ -649,9 +708,10 @@ export class GuitarAmpEngine {
     // Overdrive / Distortion preamp stage + post-drive fizz guard
     if (this.waveShaper && this.drivePreGain && this.drivePostGain && this.postDriveLp) {
       if (isClean) {
+        // Pure clean studio preamp lift (+8.8 dB) so Texas Clean & Intro Chorus match driven presets loudly in both ears
         this.waveShaper.curve = null;
         this.drivePreGain.gain.setTargetAtTime(1.0, now, 0.015);
-        this.drivePostGain.gain.setTargetAtTime(1.0, now, 0.015);
+        this.drivePostGain.gain.setTargetAtTime(2.75, now, 0.015);
         this.postDriveLp.frequency.setTargetAtTime(18000, now, 0.015);
       } else {
         const amount = Math.max(5, Math.min(100, next.drive));
@@ -666,12 +726,12 @@ export class GuitarAmpEngine {
                 : 1.15 + (amount / 100) * 1.45;
         const postTrim =
           next.driveType === 'nu-metal'
-            ? 0.44
+            ? 0.38
             : next.driveType === 'high-gain'
-              ? 0.5
+              ? 0.44
               : next.driveType === 'crunch'
-                ? 0.62
-                : 0.78;
+                ? 0.58
+                : 0.74;
         const lpFreq =
           next.driveType === 'nu-metal'
             ? 5500
@@ -686,12 +746,12 @@ export class GuitarAmpEngine {
       }
     }
 
-    // Power-amp sag: completely open on clean tones, gentle tube compression when driven
+    // Power-amp sag: high-headroom clean ceiling above -4 dB; warm tube compression when driven
     if (this.powerAmpSag) {
       if (isClean) {
-        this.powerAmpSag.threshold.setTargetAtTime(0, now, 0.015);
-        this.powerAmpSag.knee.setTargetAtTime(0, now, 0.015);
-        this.powerAmpSag.ratio.setTargetAtTime(1, now, 0.015);
+        this.powerAmpSag.threshold.setTargetAtTime(-4, now, 0.015);
+        this.powerAmpSag.knee.setTargetAtTime(8, now, 0.015);
+        this.powerAmpSag.ratio.setTargetAtTime(1.6, now, 0.015);
       } else {
         this.powerAmpSag.threshold.setTargetAtTime(-12, now, 0.015);
         this.powerAmpSag.knee.setTargetAtTime(16, now, 0.015);
@@ -835,11 +895,27 @@ export class GuitarAmpEngine {
     );
   }
 
+  private readAnalyserDb(analyser: AnalyserNode | null): number {
+    if (!analyser) return -100;
+    analyser.getFloatTimeDomainData(this.meterScratch);
+    let sq = 0;
+    for (let i = 0; i < this.meterScratch.length; i++) {
+      const v = this.meterScratch[i];
+      sq += v * v;
+    }
+    const rms = Math.sqrt(sq / this.meterScratch.length);
+    return rms > 1e-6 ? 20 * Math.log10(rms) : -100;
+  }
+
   readTelemetry(): StudioTelemetry {
     if (!this.preFxAnalyser || !this.postFxAnalyser || !this.ctx) {
       return {
         inputDb: -100,
         outputDb: -100,
+        outputLeftDb: -100,
+        outputRightDb: -100,
+        ch1Db: -100,
+        ch2Db: -100,
         isClipping: false,
         latencyMs: 0,
         sampleRate: 48000,
@@ -877,6 +953,11 @@ export class GuitarAmpEngine {
     const outRms = Math.sqrt(outSq / this.outBuf.length);
     const outputDb = outRms > 1e-6 ? 20 * Math.log10(outRms) : -100;
 
+    const outputLeftDb = this.readAnalyserDb(this.postLeftAnalyser);
+    const outputRightDb = this.readAnalyserDb(this.postRightAnalyser);
+    const ch1Db = this.readAnalyserDb(this.ch1Analyser);
+    const ch2Db = this.readAnalyserDb(this.ch2Analyser);
+
     const baseLat = this.ctx.baseLatency ?? 0;
     const outLat = (this.ctx as AudioContext & { outputLatency?: number }).outputLatency ?? 0;
     const latencyMs = Math.round((baseLat + outLat) * 1000 * 10) / 10;
@@ -884,6 +965,10 @@ export class GuitarAmpEngine {
     return {
       inputDb,
       outputDb,
+      outputLeftDb,
+      outputRightDb,
+      ch1Db,
+      ch2Db,
       isClipping: inPeak > 0.96 || outPeak > 0.98,
       latencyMs,
       sampleRate: this.ctx.sampleRate,
